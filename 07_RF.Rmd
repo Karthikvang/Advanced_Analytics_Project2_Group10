@@ -1,5 +1,5 @@
 ---
-title: "07_RF"
+title: "Random Forest"
 output:
   html_document:
     code_folding: hide
@@ -8,3 +8,119 @@ output:
     toc_depth: 3
 ---
 
+### Load in Data
+```{r}
+library(randomForest)
+source("helpers.R")
+
+# Like a single tree, a forest does not need normalized data
+song_train <- readRDS("rds/song_train.rds")
+song_test <- readRDS("rds/song_test.rds")
+
+# A random forest gives free validation: each tree is trained on a bootstrap
+# sample, so every training song has "out-of-bag" (OOB) predictions from the
+# trees that never saw it. Every stage is chosen on OOB kappa, so the test
+# data is only used to report results.
+oob_prob <- function(rf) rf$votes[, "1"]
+rf_test_prob <- function(rf) predict(rf, song_test, type = "prob")[, "1"]
+```
+
+### Stage 0: Baseline (default forest, 0.5 cutoff)
+**What we do:** grow a default random forest of 500 trees and use a 0.5 cutoff. **Why:** the starting point. Each tree sees a random sample of songs and variables, and the trees vote.
+
+```{r}
+# 500 trees, floor(sqrt(20)) = 4 variables tried at each split, leaves of 1 song
+set.seed(12345)
+rf_base <- randomForest(hit ~ ., data = song_train, ntree = 500)
+rf_base
+cv0 <- kappa_of(oob_prob(rf_base), song_train$hit, 0.5)
+
+rf_base_prob <- rf_test_prob(rf_base)
+cm_rf_0 <- cm_of(rf_base_prob, song_test$hit)
+cm_rf_0
+```
+
+### Stage 1: Tune the cutoff
+**What changes:** only the cutoff, chosen on the out-of-bag votes. **Why:** with rare hits, few songs get more than half the trees' votes.
+
+```{r}
+stage1 <- tune_stage(oob_prob(rf_base), song_train$hit)
+stage1
+
+cm_rf_1 <- cm_of(rf_base_prob, song_test$hit, stage1$cutoff)
+cm_rf_1
+```
+
+### Stage 2: Tune mtry (variables tried at each split, and re-tune the cutoff)
+**What changes:** mtry, the number of variables each split may choose from, with the cutoff re-tuned. **Why:** fewer variables per split makes the trees more different from each other, which can make their vote stronger.
+
+```{r}
+mtry_values <- c(2, 4, 6, 8, 12)
+rf_mtry <- lapply(mtry_values, function(m) {
+  set.seed(12345)
+  randomForest(hit ~ ., data = song_train, ntree = 500, mtry = m)
+})
+mtry_results <- do.call(rbind, lapply(seq_along(mtry_values), function(i)
+  data.frame(mtry = mtry_values[i], tune_stage(oob_prob(rf_mtry[[i]]), song_train$hit))))
+mtry_results
+
+best_m <- which.max(mtry_results$cv_kappa)
+stage2 <- mtry_results[best_m, ]
+stage2
+
+cm_rf_2 <- cm_of(rf_test_prob(rf_mtry[[best_m]]), song_test$hit, stage2$cutoff)
+cm_rf_2
+```
+
+### Stage 3: Tune nodesize (smallest leaf, and re-tune the cutoff)
+**What changes:** nodesize, the smallest allowed leaf, with the cutoff re-tuned. **Why:** larger leaves make each tree simpler and less likely to memorise individual songs.
+
+```{r}
+# Larger leaves make each tree simpler and its probabilities smoother.
+# nodesize = 1 is the forest from Stage 2.
+nodesize_values <- c(1, 5, 10, 20)
+rf_node <- lapply(nodesize_values, function(n) {
+  set.seed(12345)
+  randomForest(hit ~ ., data = song_train, ntree = 500, mtry = stage2$mtry, nodesize = n)
+})
+node_results <- do.call(rbind, lapply(seq_along(nodesize_values), function(i)
+  data.frame(nodesize = nodesize_values[i], tune_stage(oob_prob(rf_node[[i]]), song_train$hit))))
+node_results
+
+best_n <- which.max(node_results$cv_kappa)
+stage3 <- node_results[best_n, ]
+rf_tuned <- rf_node[[best_n]]
+stage3
+
+rf_tuned_prob <- rf_test_prob(rf_tuned)
+cm_rf_3 <- cm_of(rf_tuned_prob, song_test$hit, stage3$cutoff)
+cm_rf_3
+
+varImpPlot(rf_tuned, main = "Random Forest Variable Importance")
+```
+
+### Compare all stages
+```{r}
+stage_table(setNames(
+  list(cm_rf_0, cm_rf_1, cm_rf_2, cm_rf_3),
+  c("Stage 0: Baseline (0.5 cutoff)",
+    "Stage 1: Tuned cutoff",
+    paste0("Stage 2: mtry = ", stage2$mtry, " + cutoff"),
+    paste0("Stage 3: nodesize = ", stage3$nodesize, " + cutoff"))),
+  cv_kappa = c(cv0, stage1$cv_kappa, stage2$cv_kappa, stage3$cv_kappa))
+```
+
+### Final Model
+```{r}
+# Final model = tuned mtry and nodesize with its tuned cutoff (Stage 3)
+song_rf_predict <- rf_tuned_prob
+names(song_rf_predict) <- rownames(song_test)
+attr(song_rf_predict, "cutoff") <- stage3$cutoff   # kept for the stacked model comparison
+cm_rf <- cm_rf_3
+```
+
+### Save to RDS
+```{r}
+saveRDS(song_rf_predict, "rds/rf_predict.rds")
+saveRDS(cm_rf, "rds/cm_rf.rds")
+```

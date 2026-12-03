@@ -48,34 +48,30 @@ knit_module <- function(file) {
 # 1. Introduction and Problem Statement
 
 ```{r intro-data}
-raw <- read.csv("song_longevity.csv", stringsAsFactors = TRUE)
+raw <- read.csv("songs_normalize.csv", stringsAsFactors = FALSE)
+clean <- readRDS("rds/songs.rds")     # created by 09_Clean_Data.Rmd
 ```
 
 ## The situation
 
-A record label releases far more songs than it can afford to promote. Marketing budget, playlist pitching and social-media pushes have to be rationed, and most releases never become hits. Our data has `r format(nrow(raw), big.mark = ",")` songs with their audio features (energy, danceability, tempo...), label and marketing information, early streaming and social signals, and whether each song became a hit. The question for this analysis is:
+A record label releases far more songs than it can afford to promote. Marketing budget, playlist pitching and social-media pushes have to be rationed. Our data has `r format(nrow(raw), big.mark = ",")` Spotify top hits from 1999 to 2020, with each song's audio features (danceability, energy, loudness, tempo...), year, explicit flag, genre tags and its Spotify popularity score. Even among chart hits, only a few songs stay hugely popular for years. We call a song a **hit** when it is in the **top 15% of popularity**. The question for this analysis is:
 
-> **Can we accurately predict which songs will become hits?**
+> **Can we predict, from a song's sound and genre, which songs will become the biggest hits?**
 
 ## Who this is for
 
-The audience is a record label's **A&R and marketing team**. They decide which new releases get the marketing push. Pushing a song that goes nowhere wastes budget, and failing to back a song that would have been a hit gives up the most valuable outcome the label has. A model that flags the songs most likely to become hits lets the team put its budget behind them.
+The audience is a record label's **A&R and marketing team**. They decide which new releases get the marketing push. Every variable we use is known before release, so the models can be used on a song before any money is spent. Pushing a song that goes nowhere wastes budget, and failing to back a song that would have been a top hit gives up the most valuable outcome the label has.
 
 ## How we judge the models
 
-Only `r round(100 * mean(raw$is_hit == 1))`% of songs are hits. A "model" that predicts *no song is ever a hit* is already `r round(100 * mean(raw$is_hit == 0))`% accurate while being useless to the label, so accuracy alone is misleading. We judge every model by **Kappa**, which measures agreement between the predictions and the truth beyond what chance alone would give. Each confusion matrix also reports the two kinds of mistake:
+Only `r round(100 * mean(clean$hit == "1"))`% of songs are hits. A "model" that predicts *no song is ever a hit* is already `r round(100 * mean(clean$hit == "0"))`% accurate while being useless to the label, so accuracy alone is misleading. We judge every model by **Kappa**, which measures agreement between the predictions and the truth beyond what chance alone would give. Each confusion matrix also reports the two kinds of mistake:
 
 * **False negative (missed hit):** the model says "not a hit", but the song became a hit. The label did not back it.
 * **False positive (false alarm):** the model says "hit", but the song did not become one. The label spent budget on it.
 
 ## Approach
 
-All models use the same 50/50 split into training and test songs. We start with K-means clustering to understand the types of songs and promotion strategies in the data. We then build and try to improve six individual models: logistic regression, KNN, an artificial neural network (ANN), a support vector machine (SVM), a decision tree and a random forest. Their predictions then become the inputs to a second-level decision tree: a **stacked model**, or "model of models". The final sections compare all the models and translate the results into dollars for the label.
-
-<!-- TODO (group): several predictors are only known AFTER release
-(first_month_streams, playlist_adds_first_month, halflife_days, slow_burner).
-Decide whether the label is predicting before release or after the first
-month, and say so here. It changes which variables the models may use. -->
+All models use the same 50/50 split into training and test songs. We start with K-means clustering to understand the types of songs in the data. We then build six individual models: logistic regression, KNN, an artificial neural network (ANN), a support vector machine (SVM), a decision tree and a random forest. Each model is improved **in stages**: a baseline, then one change at a time. Every change is chosen on cross-validated Kappa on the training songs only, so the test songs stay an honest check. The models' predicted probabilities then become the only inputs to a second-level decision tree: a **stacked model**, or "model of models". The final sections compare all the models.
 
 # 2. Data Cleaning and Preparation
 
@@ -83,55 +79,59 @@ month, and say so here. It changes which variables the models may use. -->
 knit_module("09_Clean_Data.Rmd")
 ```
 
-# 3. Exploring the Songs: K-means Clustering
+# 3. The Models {.tabset .tabset-pills}
+
+Click a tab to see each model, from its baseline through each improvement stage.
+
+## K-means
 
 ```{r module-kmeans, results='asis', echo=FALSE}
 knit_module("02_KMEANS.Rmd")
 ```
 
-# 4. Logistic Regression
+## Logistic Regression
 
 ```{r module-lr, results='asis', echo=FALSE}
 knit_module("01_LR.Rmd")
 ```
 
-# 5. K-Nearest Neighbors (KNN)
+## KNN
 
 ```{r module-knn, results='asis', echo=FALSE}
 knit_module("03_KNN.Rmd")
 ```
 
-# 6. Artificial Neural Network (ANN)
+## ANN
 
 ```{r module-ann, results='asis', echo=FALSE}
 knit_module("04_ANN.Rmd")
 ```
 
-# 7. Support Vector Machine (SVM)
+## SVM
 
 ```{r module-svm, results='asis', echo=FALSE}
 knit_module("05_SVM.Rmd")
 ```
 
-# 8. Decision Tree
+## Decision Tree
 
 ```{r module-dt, results='asis', echo=FALSE}
 knit_module("06_DT.Rmd")
 ```
 
-# 9. Random Forest
+## Random Forest
 
 ```{r module-rf, results='asis', echo=FALSE}
 knit_module("07_RF.Rmd")
 ```
 
-# 10. Stacked Model
+## Stacked Model
 
 ```{r module-stacked, results='asis', echo=FALSE}
 knit_module("08_STACKED.Rmd")
 ```
 
-# 11. Comparing the Models
+# 4. Comparing the Models
 
 ```{r compare}
 library(caret)
@@ -181,9 +181,11 @@ missing   <- setdiff(models$Model, compare$Model)
 The best model so far is **`r best$Model`** with a Kappa of `r best$Kappa`. Of the `r format(n_hits, big.mark = ",")` hits among the `r format(n_test, big.mark = ",")` test songs, it catches `r format(best$Hits_caught, big.mark = ",")` (`r round(100 * best$Sensitivity)`%) and raises `r format(best$False_alarms, big.mark = ",")` false alarms.
 `r if (length(missing) > 0) paste0("*Not yet in this table: ", paste(missing, collapse = ", "), ".*")`
 
-<!-- TODO (group): once the stacked model is finished, say whether it beats the
-best individual model, and why or why not. -->
+*The individual models are scored on all test songs; the stacked model only on the half of the test songs it did not learn from. The Stacked Model tab compares every model on that same half.*
 
-# 12. Conclusion
+<!-- TODO (group): say whether the stacked model beats the best individual
+model, and why or why not. -->
+
+# 5. Conclusion
 
 *The conclusion, financial analysis and recommendations will be added once every model is finished.*

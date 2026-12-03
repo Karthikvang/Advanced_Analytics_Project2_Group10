@@ -1,5 +1,5 @@
 ---
-title: "08_STACKED"
+title: "Stacked Model"
 output:
   html_document:
     code_folding: hide
@@ -8,3 +8,122 @@ output:
     toc_depth: 3
 ---
 
+### Load in Data
+```{r}
+library(C50)
+source("helpers.R")
+
+# Each model saved its predicted hit probability for every TEST song.
+# These probabilities are the only inputs to the stacked model.
+song_test <- readRDS("rds/song_test.rds")
+stack_files <- c(lr = "lm_predict", knn = "knn_predict", ann = "ann_predict",
+                 svm = "svm_predict", dt = "dt_predict", rf = "rf_predict")
+
+model_probs <- lapply(stack_files, function(f) readRDS(file.path("rds", paste0(f, ".rds"))))
+model_cutoffs <- sapply(model_probs, attr, "cutoff")   # cutoff each model chose
+
+stacked <- data.frame(lapply(model_probs, function(p) unname(p[rownames(song_test)])))  # line up by song
+stacked$hit <- song_test$hit
+summary(stacked)
+
+# how strongly the models agree with each other
+round(cor(stacked[, names(stack_files)]), 2)
+```
+
+### Split the stacked data 50/50
+```{r}
+# The test songs are split again: the stacked tree learns from one half and
+# is judged on the other half, which it has never seen.
+set.seed(12345)
+stack_rows <- sample(1:nrow(stacked), 0.5 * nrow(stacked))
+stack_train <- stacked[stack_rows, ]
+stack_test <- stacked[-stack_rows, ]
+
+mean(stack_train$hit == "1")
+mean(stack_test$hit == "1")
+
+# 5-fold cross validation on the stacked training half. Every stage is
+# chosen on cross-validated kappa; the held-out half only reports results.
+set.seed(12345)
+stack_folds <- createFolds(stack_train$hit, k = 5)
+
+# Missing a real hit is worse than a false alarm. A cost matrix tells the tree
+# how much worse. Rows = predicted, columns = actual.
+make_costs <- function(fn_cost) {
+  matrix(c(0, 1, fn_cost, 0), nrow = 2,
+         dimnames = list(predicted = c("0", "1"), actual = c("0", "1")))
+}
+stack_fit <- function(data, fn_cost = 1) {
+  if (fn_cost == 1) C5.0(hit ~ ., data = data) else C5.0(hit ~ ., data = data, costs = make_costs(fn_cost))
+}
+# cross-validated kappa of a stacked tree with a given cost for missed hits
+stack_cv_kappa <- function(fn_cost = 1) {
+  pred <- factor(rep("0", nrow(stack_train)), levels = c("0", "1"))
+  for (fold in stack_folds) pred[fold] <- predict(stack_fit(stack_train[-fold, ], fn_cost), stack_train[fold, ])
+  unname(confusionMatrix(pred, stack_train$hit, positive = "1")$overall["Kappa"])
+}
+```
+
+### Stage 0: Baseline (default C5.0 tree)
+**What we do:** a default decision tree learns from the six models' predicted probabilities only. **Why:** it can learn which models to trust and when, e.g. "if the random forest and KNN both say > 0.3, it's a hit".
+
+```{r}
+set.seed(12345)
+stack_base <- stack_fit(stack_train)
+summary(stack_base)
+cv0 <- stack_cv_kappa()
+
+cm_stack_0 <- confusionMatrix(predict(stack_base, stack_test), stack_test$hit, positive = "1")
+cm_stack_0
+```
+
+### Stage 1: Cost matrix (penalise missed hits)
+**What changes:** a cost matrix makes missing a hit count more than a false alarm. **Why:** the baseline stacked tree plays it safe and rarely calls a hit; raising the cost of a missed hit pushes it to flag more of them. A cost of 1 is the baseline, so this can only stay the same or improve on cross validation.
+
+```{r}
+# A cost of 1 is the baseline tree, where both mistakes count the same.
+cost_grid <- data.frame(fn_cost = c(1, 2, 3, 4, 6))
+cost_grid$cv_kappa <- sapply(cost_grid$fn_cost, stack_cv_kappa)
+cost_grid
+
+stage1 <- cost_grid[which.max(cost_grid$cv_kappa), ]
+stage1
+
+set.seed(12345)
+stack_cost <- stack_fit(stack_train, stage1$fn_cost)
+plot(stack_cost, main = "Stacked Decision Tree")
+
+cm_stack_1 <- confusionMatrix(predict(stack_cost, stack_test), stack_test$hit, positive = "1")
+cm_stack_1
+```
+
+### Compare all stages
+```{r}
+stage_table(setNames(
+  list(cm_stack_0, cm_stack_1),
+  c("Stage 0: Baseline stacked tree",
+    paste0("Stage 1: Stacked tree, missed hit costs ", stage1$fn_cost, "x"))),
+  cv_kappa = c(cv0, stage1$cv_kappa))
+```
+
+### Stacked model vs. individual models (same songs)
+```{r}
+# For a fair comparison, score each individual model's final probabilities on
+# the same held-out half of the test songs, at the cutoff that model chose.
+model_names <- c(lr = "Logistic Regression", knn = "KNN", ann = "ANN",
+                 svm = "SVM", dt = "Decision Tree", rf = "Random Forest")
+same_songs <- rbind(
+  t(sapply(names(stack_files), function(m)
+    get_metrics(cm_of(stack_test[[m]], stack_test$hit, model_cutoffs[[m]])))),
+  "stacked" = get_metrics(cm_stack_1))
+rownames(same_songs) <- c(model_names[names(stack_files)], "Stacked Model")
+same_songs <- same_songs[order(-same_songs[, "kappa"]), ]
+knitr::kable(round(same_songs, 4),
+             caption = "Every model on the stacked model's held-out test songs, best kappa first")
+```
+
+### Final Model
+```{r}
+cm_stacked <- cm_stack_1
+saveRDS(cm_stacked, "rds/cm_stacked.rds")
+```

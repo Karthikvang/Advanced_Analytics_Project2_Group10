@@ -1570,146 +1570,242 @@ border-radius: 0px;
 </div>
 
 
-<div id="load-in-data-libraries" class="section level2">
-<h2>Load in Data &amp; Libraries</h2>
-<pre class="r"><code># Neuralnet and Caret libraries loaded
-library(neuralnet)
-library(caret)</code></pre>
+<div id="load-in-data-libraries" class="section level3">
+<h3>Load in Data &amp; Libraries</h3>
+<pre class="r"><code>library(neuralnet)
+source(&quot;helpers.R&quot;)</code></pre>
 <pre><code>## Loading required package: ggplot2</code></pre>
 <pre><code>## Loading required package: lattice</code></pre>
-<pre class="r"><code># Loading in Training and testing data from RDS
-train_data &lt;- readRDS(&quot;rds/song_train.rds&quot;)
-test_data &lt;- readRDS(&quot;rds/song_test.rds&quot;)
+<pre class="r"><code># A neural net needs inputs on the same 0-1 scale, so use the normalized data
+# (created in 09_Clean_Data.Rmd). neuralnet wants a numeric 0/1 outcome.
+ann_train &lt;- readRDS(&quot;rds/song_train_norm.rds&quot;)
+ann_test &lt;- readRDS(&quot;rds/song_test_norm.rds&quot;)
+ann_train$hit &lt;- as.numeric(ann_train$hit == &quot;1&quot;)
+ann_test_labels &lt;- ann_test$hit
 
-# Initial visualizations of the data
-str(train_data)</code></pre>
-<pre><code>## &#39;data.frame&#39;:    22500 obs. of  26 variables:
-##  $ genreedm                      : num  0 0 0 0 0 0 0 0 0 0 ...
-##  $ genrehiphop                   : num  0 0 0 0 0 0 1 1 1 0 ...
-##  $ genreindie                    : num  0 0 0 0 0 0 0 0 0 0 ...
-##  $ genrelatin                    : num  0 0 1 1 0 0 0 0 0 0 ...
-##  $ genrepop                      : num  1 0 0 0 1 0 0 0 0 0 ...
-##  $ genrernb                      : num  0 0 0 0 0 1 0 0 0 1 ...
-##  $ genrerock                     : num  0 0 0 0 0 0 0 0 0 0 ...
-##  $ energy                        : num  5.55 9.45 5.5 7.96 4.41 1.65 5.25 7.69 9.71 8.85 ...
-##  $ valence                       : num  3.83 5.91 5.68 3.85 3.54 2.14 5.56 6.22 9.55 1.9 ...
-##  $ danceability                  : num  6.65 5.65 7.71 6.04 3.41 3.13 5.58 2.31 8.51 8.52 ...
-##  $ acousticness                  : num  0.95 6.08 5.65 2.59 4.52 4.4 6.52 5.3 1.88 6.43 ...
-##  $ instrumentalness              : num  0.12 0.68 3.53 0.34 2.6 1.14 0.13 0.39 0.74 1.21 ...
-##  $ tempo_bpm                     : num  132 117 115 128 120 137 115 110 109 66 ...
-##  $ song_length_sec               : num  243 117 230 228 220 225 175 253 191 236 ...
-##  $ label_tierindie_label         : num  0 1 0 1 0 0 0 0 0 0 ...
-##  $ label_tiermajor               : num  0 0 1 0 1 0 1 0 0 1 ...
-##  $ marketing_budget              : num  5.07 3.74 1.17 0.82 0.84 2.89 0.87 0.33 0.7 1.93 ...
-##  $ playlist_adds_first_month     : num  6 5 2 13 13 11 1 8 1 19 ...
-##  $ editorial_playlist            : num  0 0 1 0 0 0 0 0 0 0 ...
-##  $ tiktok_virality               : num  4.53 0.25 1.49 3.58 4.12 0.39 0.78 1.34 0.45 1.15 ...
-##  $ artist_prior_monthly_listeners: num  900 188300 195900 1500 100 ...
-##  $ featured_artist               : num  1 0 0 0 0 0 0 0 0 0 ...
-##  $ first_month_streams           : num  55620 2600 13080 8810 126600 ...
-##  $ halflife_days                 : num  19 9 71 72 40 38 76 191 38 117 ...
-##  $ slow_burner                   : num  0 0 0 0 0 0 0 1 0 0 ...
-##  $ hit                           : Factor w/ 2 levels &quot;0&quot;,&quot;1&quot;: 1 1 1 1 1 1 1 1 1 2 ...</code></pre>
-<pre class="r"><code>summary(train_data)</code></pre>
-<pre><code>##     genreedm       genrehiphop       genreindie       genrelatin    
-##  Min.   :0.0000   Min.   :0.0000   Min.   :0.0000   Min.   :0.0000  
-##  1st Qu.:0.0000   1st Qu.:0.0000   1st Qu.:0.0000   1st Qu.:0.0000  
-##  Median :0.0000   Median :0.0000   Median :0.0000   Median :0.0000  
-##  Mean   :0.1186   Mean   :0.1973   Mean   :0.1011   Mean   :0.1235  
-##  3rd Qu.:0.0000   3rd Qu.:0.0000   3rd Qu.:0.0000   3rd Qu.:0.0000  
-##  Max.   :1.0000   Max.   :1.0000   Max.   :1.0000   Max.   :1.0000  
-##     genrepop         genrernb         genrerock           energy      
-##  Min.   :0.0000   Min.   :0.00000   Min.   :0.00000   Min.   : 0.000  
-##  1st Qu.:0.0000   1st Qu.:0.00000   1st Qu.:0.00000   1st Qu.: 4.660  
-##  Median :0.0000   Median :0.00000   Median :0.00000   Median : 5.980  
-##  Mean   :0.1966   Mean   :0.08311   Mean   :0.09978   Mean   : 5.988  
-##  3rd Qu.:0.0000   3rd Qu.:0.00000   3rd Qu.:0.00000   3rd Qu.: 7.340  
-##  Max.   :1.0000   Max.   :1.00000   Max.   :1.00000   Max.   :10.000  
-##     valence        danceability     acousticness    instrumentalness
-##  Min.   : 0.000   Min.   : 0.000   Min.   : 0.000   Min.   : 0.000  
-##  1st Qu.: 3.500   1st Qu.: 4.640   1st Qu.: 2.310   1st Qu.: 0.720  
-##  Median : 4.980   Median : 6.000   Median : 3.980   Median : 1.480  
-##  Mean   : 4.987   Mean   : 5.979   Mean   : 4.037   Mean   : 1.940  
-##  3rd Qu.: 6.480   3rd Qu.: 7.330   3rd Qu.: 5.690   3rd Qu.: 2.672  
-##  Max.   :10.000   Max.   :10.000   Max.   :10.000   Max.   :10.000  
-##    tempo_bpm   song_length_sec label_tierindie_label label_tiermajor 
-##  Min.   : 60   Min.   : 60.0   Min.   :0.0000        Min.   :0.0000  
-##  1st Qu.:103   1st Qu.:169.0   1st Qu.:0.0000        1st Qu.:0.0000  
-##  Median :120   Median :199.0   Median :0.0000        Median :0.0000  
-##  Mean   :120   Mean   :199.5   Mean   :0.2783        Mean   :0.3049  
-##  3rd Qu.:137   3rd Qu.:230.0   3rd Qu.:1.0000        3rd Qu.:1.0000  
-##  Max.   :200   Max.   :388.0   Max.   :1.0000        Max.   :1.0000  
-##  marketing_budget playlist_adds_first_month editorial_playlist tiktok_virality 
-##  Min.   : 0.000   Min.   : 0.000            Min.   :0.0000     Min.   : 0.000  
-##  1st Qu.: 0.730   1st Qu.: 2.000            1st Qu.:0.0000     1st Qu.: 0.600  
-##  Median : 1.300   Median : 3.000            Median :0.0000     Median : 1.310  
-##  Mean   : 1.587   Mean   : 4.619            Mean   :0.1325     Mean   : 1.772  
-##  3rd Qu.: 2.140   3rd Qu.: 6.000            3rd Qu.:0.0000     3rd Qu.: 2.430  
-##  Max.   :10.530   Max.   :53.000            Max.   :1.0000     Max.   :14.750  
-##  artist_prior_monthly_listeners featured_artist  first_month_streams
-##  Min.   :     100               Min.   :0.0000   Min.   :      50   
-##  1st Qu.:    1800               1st Qu.:0.0000   1st Qu.:    5780   
-##  Median :    8100               Median :0.0000   Median :   17510   
-##  Mean   :   88950               Mean   :0.2265   Mean   :   79396   
-##  3rd Qu.:   35400               3rd Qu.:0.0000   3rd Qu.:   55625   
-##  Max.   :50000000               Max.   :1.0000   Max.   :15327920   
-##  halflife_days     slow_burner      hit      
-##  Min.   :  5.00   Min.   :0.00000   0:20273  
-##  1st Qu.: 29.00   1st Qu.:0.00000   1: 2227  
-##  Median : 51.00   Median :0.00000            
-##  Mean   : 73.41   Mean   :0.09973            
-##  3rd Qu.: 91.00   3rd Qu.:0.00000            
-##  Max.   :900.00   Max.   :1.00000</code></pre>
+# fit one network and return its hit probabilities for new data
+ann_fit &lt;- function(train, hidden) {
+  set.seed(12345)
+  neuralnet(hit ~ ., data = train, hidden = hidden, linear.output = FALSE,
+            threshold = 0.05, rep = 3, stepmax = 1e6)
+}
+ann_prob &lt;- function(model, newdata) {
+  best_rep &lt;- which.min(model$result.matrix[&quot;error&quot;, ])   # lowest-error repetition
+  as.numeric(predict(model, newdata, rep = best_rep))
+}
+
+# 5-fold cross validation on the TRAINING data. Every stage is chosen on
+# cross-validated kappa, so the test data is only used to report results.
+set.seed(12345)
+ann_folds &lt;- caret::createFolds(factor(ann_train$hit), k = 5)
+ann_cv_probs &lt;- function(hidden) {
+  probs &lt;- numeric(nrow(ann_train))
+  for (fold in ann_folds) {
+    probs[fold] &lt;- ann_prob(ann_fit(ann_train[-fold, ], hidden), ann_train[fold, ])
+  }
+  probs
+}</code></pre>
+<pre class="r"><code># The slow part: cross-validated probabilities for every network shape tried
+# below (Stage 0 and 1 use the 1-node network, Stage 2 compares all of them).
+shapes &lt;- list(&quot;1&quot; = 1, &quot;3&quot; = 3, &quot;5&quot; = 5, &quot;3,2&quot; = c(3, 2))
+ann_cv &lt;- lapply(shapes, ann_cv_probs)</code></pre>
 </div>
-<div id="build-baseline-ann" class="section level2">
-<h2>Build Baseline ANN</h2>
-<pre class="r"><code>ann_model &lt;- neuralnet(hit ~ .,
-                       data = train_data,
-                       hidden = 1,
-                       linear.output = FALSE,
-                       threshold = 0.05,
-                       rep = 5,
-                       stepmax = 1e8,
-                       lifesign = &quot;full&quot;)</code></pre>
-<pre><code>## hidden: 1    thresh: 0.05    rep: 1/5    steps:      58  error: 2006.5765    time: 0.26 secs
-## hidden: 1    thresh: 0.05    rep: 2/5    steps:      46  error: 2006.57649   time: 0.32 secs
-## hidden: 1    thresh: 0.05    rep: 3/5    steps:      69  error: 2006.57649   time: 0.42 secs
-## hidden: 1    thresh: 0.05    rep: 4/5    steps:      46  error: 2006.57649   time: 0.2 secs
-## hidden: 1    thresh: 0.05    rep: 5/5    steps:      53  error: 2006.57649   time: 0.22 secs</code></pre>
-<pre class="r"><code># Find the integer index of the lowest-error repetition
-best_rep &lt;- which.min(ann_model$result.matrix[&quot;error&quot;, ])
+<div id="stage-0-baseline-1-hidden-node-0.5-cutoff" class="section level3">
+<h3>Stage 0: Baseline (1 hidden node, 0.5 cutoff)</h3>
+<pre class="r"><code>ann_base &lt;- ann_fit(ann_train, hidden = 1)
+cv0 &lt;- kappa_of(ann_cv[[&quot;1&quot;]], ann_train$hit, 0.5)
 
-p &lt;- predict(ann_model, test_data, rep = best_rep)
-confusionMatrix(factor(ifelse(p[, ncol(p)] &gt; 0.5, 1, 0), levels = c(0, 1)), factor(test_data$hit, levels = c(0, 1)), positive = &quot;1&quot;)</code></pre>
+ann_base_prob &lt;- ann_prob(ann_base, ann_test)
+cm_ann_0 &lt;- cm_of(ann_base_prob, ann_test_labels)
+cm_ann_0</code></pre>
 <pre><code>## Confusion Matrix and Statistics
 ## 
 ##           Reference
-## Prediction     0     1
-##          0 20227  2273
-##          1     0     0
-##                                          
-##                Accuracy : 0.899          
-##                  95% CI : (0.895, 0.9029)
-##     No Information Rate : 0.899          
-##     P-Value [Acc &gt; NIR] : 0.5056         
-##                                          
-##                   Kappa : 0              
-##                                          
-##  Mcnemar&#39;s Test P-Value : &lt;2e-16         
-##                                          
-##             Sensitivity : 0.000          
-##             Specificity : 1.000          
-##          Pos Pred Value :   NaN          
-##          Neg Pred Value : 0.899          
-##              Prevalence : 0.101          
-##          Detection Rate : 0.000          
-##    Detection Prevalence : 0.000          
-##       Balanced Accuracy : 0.500          
-##                                          
-##        &#39;Positive&#39; Class : 1              
+## Prediction   0   1
+##          0 734 134
+##          1  15  20
+##                                           
+##                Accuracy : 0.835           
+##                  95% CI : (0.8091, 0.8586)
+##     No Information Rate : 0.8295          
+##     P-Value [Acc &gt; NIR] : 0.3483          
+##                                           
+##                   Kappa : 0.1585          
+##                                           
+##  Mcnemar&#39;s Test P-Value : &lt;2e-16          
+##                                           
+##             Sensitivity : 0.12987         
+##             Specificity : 0.97997         
+##          Pos Pred Value : 0.57143         
+##          Neg Pred Value : 0.84562         
+##              Prevalence : 0.17054         
+##          Detection Rate : 0.02215         
+##    Detection Prevalence : 0.03876         
+##       Balanced Accuracy : 0.55492         
+##                                           
+##        &#39;Positive&#39; Class : 1               
 ## </code></pre>
-<p>The above confusion matrix is roughly 90% accurate, which is a solid
-starting point.</p>
+</div>
+<div id="stage-1-tune-the-cutoff" class="section level3">
+<h3>Stage 1: Tune the cutoff</h3>
+<pre class="r"><code>stage1 &lt;- tune_stage(ann_cv[[&quot;1&quot;]], ann_train$hit)
+stage1</code></pre>
+<pre><code>## $cutoff
+## [1] 0.1
+## 
+## $cv_kappa
+## [1] 0.1409747</code></pre>
+<pre class="r"><code>cm_ann_1 &lt;- cm_of(ann_base_prob, ann_test_labels, stage1$cutoff)
+cm_ann_1</code></pre>
+<pre><code>## Confusion Matrix and Statistics
+## 
+##           Reference
+## Prediction   0   1
+##          0 493  58
+##          1 256  96
+##                                           
+##                Accuracy : 0.6523          
+##                  95% CI : (0.6202, 0.6833)
+##     No Information Rate : 0.8295          
+##     P-Value [Acc &gt; NIR] : 1               
+##                                           
+##                   Kappa : 0.1864          
+##                                           
+##  Mcnemar&#39;s Test P-Value : &lt;2e-16          
+##                                           
+##             Sensitivity : 0.6234          
+##             Specificity : 0.6582          
+##          Pos Pred Value : 0.2727          
+##          Neg Pred Value : 0.8947          
+##              Prevalence : 0.1705          
+##          Detection Rate : 0.1063          
+##    Detection Prevalence : 0.3898          
+##       Balanced Accuracy : 0.6408          
+##                                           
+##        &#39;Positive&#39; Class : 1               
+## </code></pre>
+</div>
+<div id="stage-2-tune-the-hidden-layers-and-re-tune-the-cutoff" class="section level3">
+<h3>Stage 2: Tune the hidden layers (and re-tune the cutoff)</h3>
+<pre class="r"><code>hidden_results &lt;- do.call(rbind, lapply(names(shapes), function(s)
+  data.frame(hidden = s, tune_stage(ann_cv[[s]], ann_train$hit))))
+hidden_results</code></pre>
+<pre><code>##   hidden cutoff  cv_kappa
+## 1      1  0.100 0.1409747
+## 2      3  0.100 0.1388628
+## 3      5  0.725 0.1086007
+## 4    3,2  0.200 0.1737903</code></pre>
+<pre class="r"><code>best_shape &lt;- hidden_results$hidden[which.max(hidden_results$cv_kappa)]
+stage2 &lt;- hidden_results[hidden_results$hidden == best_shape, ]
+stage2</code></pre>
+<pre><code>##   hidden cutoff  cv_kappa
+## 4    3,2    0.2 0.1737903</code></pre>
+<pre class="r"><code>ann_tuned &lt;- if (best_shape == &quot;1&quot;) ann_base else ann_fit(ann_train, hidden = shapes[[best_shape]])
+ann_tuned_prob &lt;- ann_prob(ann_tuned, ann_test)
+cm_ann_2 &lt;- cm_of(ann_tuned_prob, ann_test_labels, stage2$cutoff)
+cm_ann_2</code></pre>
+<pre><code>## Confusion Matrix and Statistics
+## 
+##           Reference
+## Prediction   0   1
+##          0 649 120
+##          1 100  34
+##                                         
+##                Accuracy : 0.7564        
+##                  95% CI : (0.727, 0.784)
+##     No Information Rate : 0.8295        
+##     P-Value [Acc &gt; NIR] : 1.0000        
+##                                         
+##                   Kappa : 0.092         
+##                                         
+##  Mcnemar&#39;s Test P-Value : 0.2002        
+##                                         
+##             Sensitivity : 0.22078       
+##             Specificity : 0.86649       
+##          Pos Pred Value : 0.25373       
+##          Neg Pred Value : 0.84395       
+##              Prevalence : 0.17054       
+##          Detection Rate : 0.03765       
+##    Detection Prevalence : 0.14839       
+##       Balanced Accuracy : 0.54363       
+##                                         
+##        &#39;Positive&#39; Class : 1             
+## </code></pre>
+</div>
+<div id="compare-all-stages" class="section level3">
+<h3>Compare all stages</h3>
+<pre class="r"><code>stage_table(setNames(
+  list(cm_ann_0, cm_ann_1, cm_ann_2),
+  c(&quot;Stage 0: Baseline (1 hidden node, 0.5 cutoff)&quot;,
+    paste0(&quot;Stage 1: Tuned cutoff (&quot;, stage1$cutoff, &quot;)&quot;),
+    paste0(&quot;Stage 2: Hidden layers (&quot;, best_shape, &quot;) + cutoff (&quot;, stage2$cutoff, &quot;)&quot;))),
+  cv_kappa = c(cv0, stage1$cv_kappa, stage2$cv_kappa))</code></pre>
+<table>
+<caption>Every stage: kappa it was chosen on (training CV), then
+test-set results</caption>
+<colgroup>
+<col width="41%" />
+<col width="13%" />
+<col width="8%" />
+<col width="6%" />
+<col width="10%" />
+<col width="10%" />
+<col width="9%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left"></th>
+<th align="right">train_cv_kappa</th>
+<th align="right">accuracy</th>
+<th align="right">kappa</th>
+<th align="right">sensitivity</th>
+<th align="right">specificity</th>
+<th align="right">precision</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Stage 0: Baseline (1 hidden node, 0.5 cutoff)</td>
+<td align="right">0.0506</td>
+<td align="right">0.8350</td>
+<td align="right">0.1585</td>
+<td align="right">0.1299</td>
+<td align="right">0.9800</td>
+<td align="right">0.5714</td>
+</tr>
+<tr class="even">
+<td align="left">Stage 1: Tuned cutoff (0.1)</td>
+<td align="right">0.1410</td>
+<td align="right">0.6523</td>
+<td align="right">0.1864</td>
+<td align="right">0.6234</td>
+<td align="right">0.6582</td>
+<td align="right">0.2727</td>
+</tr>
+<tr class="odd">
+<td align="left">Stage 2: Hidden layers (3,2) + cutoff (0.2)</td>
+<td align="right">0.1738</td>
+<td align="right">0.7564</td>
+<td align="right">0.0920</td>
+<td align="right">0.2208</td>
+<td align="right">0.8665</td>
+<td align="right">0.2537</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div id="final-model" class="section level3">
+<h3>Final Model</h3>
+<pre class="r"><code># Final model = best network shape with its tuned cutoff (Stage 2)
+song_ann_predict &lt;- ann_tuned_prob
+names(song_ann_predict) &lt;- rownames(ann_test)
+attr(song_ann_predict, &quot;cutoff&quot;) &lt;- stage2$cutoff   # kept for the stacked model comparison
+cm_ann &lt;- cm_ann_2</code></pre>
+</div>
+<div id="save-to-rds" class="section level3">
+<h3>Save to RDS</h3>
+<pre class="r"><code>saveRDS(song_ann_predict, &quot;rds/ann_predict.rds&quot;)
+saveRDS(cm_ann, &quot;rds/cm_ann.rds&quot;)</code></pre>
 </div>
 
 

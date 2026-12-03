@@ -15,40 +15,82 @@ knitr::opts_chunk$set(echo = TRUE)
 
 ### Load Data
 ```{r}
-# Load data in
-songs <- read.csv("song_longevity.csv", stringsAsFactors = TRUE)
+# Spotify top hits 1999-2020: audio features, year, explicit flag, genre tags
+# and each song's Spotify popularity score (0-100)
+songs <- read.csv("songs_normalize.csv", stringsAsFactors = FALSE)
 
-# Initial look of data
 str(songs)
 summary(songs)
 ```
+
 ### Clean Data
 ```{r}
-# Remove unnecessary columns
-songs$track_id <- NULL
-songs$streams_3yr <- NULL
+# 1. Popularity 0 marks a duplicate Spotify entry (the same song re-listed on
+#    another album), not an unpopular song, so drop those rows.
+songs <- songs[songs$popularity > 0, ]
+
+# 2. Some songs appear twice; keep the first copy of each artist + song.
+songs <- songs[!duplicated(songs[, c("artist", "song")]), ]
+
+# 3. Convert columns to numbers the models can use
+songs$explicit     <- as.integer(songs$explicit == "True")
+songs$duration_sec <- songs$duration_ms / 1000
+songs$duration_ms  <- NULL
+
+# 4. Genre is a list of tags ("hip hop, pop, R&B"). Turn the main tags into
+#    0/1 columns; a song can belong to several genres.
+tags <- strsplit(songs$genre, ", ")
+has_tag <- function(t) as.integer(sapply(tags, function(x) any(x %in% t)))
+songs$genre_pop     <- has_tag("pop")
+songs$genre_hiphop  <- has_tag("hip hop")
+songs$genre_rnb     <- has_tag("R&B")
+songs$genre_dance   <- has_tag("Dance/Electronic")
+songs$genre_rock    <- has_tag(c("rock", "metal"))
+songs$genre_other   <- as.integer(sapply(tags, function(x)
+  any(!x %in% c("pop", "hip hop", "R&B", "Dance/Electronic", "rock", "metal"))))
+
+# 5. Artist and song title identify a song but are not predictors
+songs$artist <- NULL
+songs$song   <- NULL
+songs$genre  <- NULL
+
+nrow(songs)
 ```
-*explanation*
+
+### Define a hit
+```{r}
+# Every song in this data was already a chart hit, so we define a "hit" as a
+# song in the top 15% of Spotify popularity.
+hit_cutoff <- unname(quantile(songs$popularity, 0.85))
+songs$hit  <- factor(ifelse(songs$popularity >= hit_cutoff, "1", "0"), levels = c("0", "1"))
+
+hit_cutoff
+prop.table(table(songs$hit))
+```
+A song is a hit when its popularity is at least `r hit_cutoff`, which makes
+`r round(100 * mean(songs$hit == "1"), 1)`% of songs hits. Popularity is then
+removed from the predictors, because it *is* the answer.
 
 ### Exploratory Data Analysis
 ```{r}
 library(ggplot2)
-ggplot(songs, aes(x = is_hit)) +
-  geom_bar(fill = "steelblue") +
-  labs(
-    title = "Distribution of Hit Songs",
-    x = "Hits",
-    y = "Number of Songs"
-  )
+ggplot(songs, aes(x = popularity, fill = hit)) +
+  geom_histogram(binwidth = 2) +
+  geom_vline(xintercept = hit_cutoff, linetype = "dashed") +
+  labs(title = "Spotify Popularity (dashed line = hit cutoff)",
+       x = "Popularity", y = "Number of Songs", fill = "Hit")
+
+# Hit rate by genre tag
+genre_cols <- grep("^genre_", names(songs), value = TRUE)
+sapply(genre_cols, function(g) round(mean(songs$hit[songs[[g]] == 1] == "1"), 3))
 ```
 
-
-### Convert factors into dummy variables
+### Final data set
 ```{r}
-# store is_hit as a factor of 0 and 1 levels
-songs$is_hit <- factor(songs$is_hit, levels = c(0, 1))
-d_without_is_hit <- as.data.frame(model.matrix(is_hit ~ ., data = songs)[, -1])
-dummies <- data.frame(d_without_is_hit, hit = songs$is_hit)
+# all predictors are already numeric, so no dummy coding is needed
+songs$popularity <- NULL
+dummies <- songs
+str(dummies)
 ```
 
 ### Split 50/50 train and test data
@@ -60,13 +102,14 @@ train_rows <- sample(1:nrow(dummies), ratio*nrow(dummies))
 song_train <- dummies[train_rows, ]
 song_test <- dummies[-train_rows, ]
 
-mean(as.numeric(song_train$is_hit))
-mean(as.numeric(song_test$is_hit))
+# share of hits in each set
+mean(song_train$hit == "1")
+mean(song_test$hit == "1")
 ```
 
 ### Min-max normalize train and test data
 ```{r}
-# Distance and gradient based models (KNN, ANN, SVM, K-means) need every
+# Distance and gradient based models (KNN, ANN, K-means) need every
 # predictor on the same scale, so min-max normalize each predictor to 0-1.
 # The min and max come from the training data only and are then applied to
 # the test data, so nothing about the test set leaks into the scaling.
@@ -100,8 +143,6 @@ saveRDS(song_test, "rds/song_test.rds")
 saveRDS(song_train_norm, "rds/song_train_norm.rds")
 saveRDS(song_test_norm, "rds/song_test_norm.rds")
 
-# full data set
-saveRDS(songs, "rds/song_longevity.rds")
+# full cleaned data set
+saveRDS(songs, "rds/songs.rds")
 ```
-
-

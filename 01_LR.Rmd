@@ -10,134 +10,103 @@ output:
 
 ### Load in Data
 ```{r}
-# get train and test data from rds
+source("helpers.R")
+
+# get train and test data from rds (created in 09_Clean_Data.Rmd)
 song_train <- readRDS("rds/song_train.rds")
 song_test <- readRDS("rds/song_test.rds")
 str(song_train)
-```
 
-### Create Model
-```{r}
-# build basic lr model
-lr <- glm(hit ~ ., data = song_train, family = "binomial")
-summary(lr)
-
-# kitchen sink model, incorporating interaction effects and non linear relationships
-# giantkitchensink <- glm(hit ~ . + tiktok_virality * editorial_playlist
-#                         + genrerock * energy
-#                         + genrernb * energy
-#                         + genrepop * energy
-#                         + genrelatin * energy
-#                         + genreindie * energy
-#                         + genrehiphop * energy
-#                         + genreedm * energy
-#                         + playlist_adds_first_month * editorial_playlist
-#                         + playlist_adds_first_month * tiktok_virality
-#                         + artist_prior_monthly_listeners * featured_artist
-#                         + marketing_budget * label_tiermajor
-#                         + marketing_budget * label_tierindie_label
-#                         + log(artist_prior_monthly_listeners)
-#                         + I(playlist_adds_first_month^2)
-#                         + I(tiktok_virality^2), data = song_train, family = "binomial")
-
-# use the step model to find the most significant interaction effects and non linear relationships
-#final_model <- step(giantkitchensink, direction = "backward")
-
-final_model <- glm(hit ~ genreedm + genreindie + genrelatin + energy + instrumentalness + 
-     label_tierindie_label + label_tiermajor + marketing_budget + 
-     playlist_adds_first_month + editorial_playlist + tiktok_virality + 
-     artist_prior_monthly_listeners + featured_artist + first_month_streams + 
-     halflife_days + slow_burner + log(artist_prior_monthly_listeners) + 
-     I(playlist_adds_first_month^2) + editorial_playlist:tiktok_virality + 
-     genrelatin:energy + playlist_adds_first_month:editorial_playlist + 
-     artist_prior_monthly_listeners:featured_artist + label_tiermajor:marketing_budget, data = song_train, family = "binomial")
-
-# hit ~ genreedm + genreindie + genrelatin + energy + instrumentalness + 
-##     label_tierindie_label + label_tiermajor + marketing_budget + 
-##     playlist_adds_first_month + editorial_playlist + tiktok_virality + 
-##     artist_prior_monthly_listeners + featured_artist + first_month_streams + 
-##     halflife_days + slow_burner + log(artist_prior_monthly_listeners) + 
-##     I(playlist_adds_first_month^2) + editorial_playlist:tiktok_virality + 
-##     genrelatin:energy + playlist_adds_first_month:editorial_playlist + 
-##     artist_prior_monthly_listeners:featured_artist + label_tiermajor:marketing_budget
-```
-
-log(artist_prior_monthly_listeners)
-- because skewed
-
-### Predict test data
-```{r}
-# predict test dataset with model
-song_lm_predict <- predict(final_model, song_test, type = "response")
-summary(song_lm_predict)
-```
-
-### Put predict probabilities to bins
-```{r}
-song_lm_bin <- factor(ifelse(song_lm_predict >= 0.5, "1", "0"), levels = c("0", "1"))
-summary(song_lm_bin)
-```
-
-### Confusion Matrix
-```{r}
-library(caret)
-first_cm_lr <- confusionMatrix(as.factor(song_lm_bin), as.factor(song_test$hit), positive = "1")
-first_cm_lr
-```
-Accuracy : 0.9544, Sensitivity : 0.67752, Specificity : 0.98546
-
-### Improving the model
-
-#### Stepwise improvement
-```{r}
-# # stricter selection in the stepwise regression
-# final_new <- step(giantkitchensink, direction = "backward", k = log(nrow(song_train)))
-# 
-# # new predictions
-# song_lm_predict_new <- predict(final_new, song_test, type = "response")
-# song_lm_bin_new <- factor(ifelse(song_lm_predict_new >= 0.5, "1", "0"), levels = c("0", "1"))
-# summary(song_lm_bin_new)
-# 
-# # new confusion matrix
-# second_cm_lr <- confusionMatrix(as.factor(song_lm_bin_new), as.factor(song_test$hit), positive = "1")
-# second_cm_lr
-```
-No overall improvement: accuracy decreased and sensitivity decreased
-
-#### Testing different thresholds
-```{r}
-# optimizing threshold
+# 10-fold cross validation on the TRAINING data. Every stage is chosen on
+# cross-validated kappa, so the test data is only used to report results.
 set.seed(12345)
-folds <- sample(rep(1:10, length.out = nrow(song_train)))
-oof <- numeric(nrow(song_train))
-for (f in 1:10) {
-  m <- glm(formula(final_model), data = song_train[folds != f, ], family = binomial)
-  oof[folds == f] <- predict(m, song_train[folds == f, ], type = "response")
+lr_folds <- sample(rep(1:10, length.out = nrow(song_train)))
+lr_cv_probs <- function(formula) {
+  oof <- numeric(nrow(song_train))
+  for (f in 1:10) {
+    m <- glm(formula, data = song_train[lr_folds != f, ], family = binomial)
+    oof[lr_folds == f] <- predict(m, song_train[lr_folds == f, ], type = "response")
+  }
+  oof
 }
-
-thr <- seq(0.3, 0.7, by = 0.025)
-res <- t(sapply(thr, function(t) {
-  p  <- factor(ifelse(oof >= t, "1", "0"), levels = c("0", "1"))
-  cm <- confusionMatrix(p, song_train$hit, positive = "1")
-  c(thr = t, acc = cm$overall["Accuracy"], sens = cm$byClass["Sensitivity"],
-    spec = cm$byClass["Specificity"], kappa = cm$overall["Kappa"])
-}))
-res
 ```
-0.3 is the best threshold as it has the highest kappa
+
+### Stage 0: Baseline (all predictors, 0.5 cutoff)
+**What we do:** fit a logistic regression with every predictor and call a song a hit when its predicted probability is at least 0.5. **Why:** this is the plain starting point every later stage is measured against.
 
 ```{r}
-# best threshold
-best <- res[which.max(res[, 5]), ]
-song_lm_bin_new2 <- factor(ifelse(song_lm_predict >= best[1], "1", "0"), levels = c("0", "1"))
+lr_base <- glm(hit ~ ., data = song_train, family = "binomial")
+summary(lr_base)
 
-# new confusion matrix
-third_cm_lr <- confusionMatrix(as.factor(song_lm_bin_new2), as.factor(song_test$hit), positive = "1")
-third_cm_lr
+lr_base_oof <- lr_cv_probs(hit ~ .)
+cv0 <- kappa_of(lr_base_oof, song_train$hit, 0.5)
+
+lr_base_prob <- predict(lr_base, song_test, type = "response")
+cm_lr_0 <- cm_of(lr_base_prob, song_test$hit)
+cm_lr_0
 ```
-Model improved overall:
+With a 0.5 cutoff the model rarely calls a song a hit, because only ~15% of
+songs are hits.
 
-Accuracy : 0.9543, Sensitivity : 0.78179, Specificity : 0.97370
+### Stage 1: Tune the cutoff
+**What changes:** only the cutoff. The model stays the same, but we lower the probability needed to call a song a hit. **Why:** with only ~15% hits, the model almost never gives a song a 50%+ chance, so a 0.5 cutoff misses nearly every hit.
+
+```{r}
+# Keep the same model, but find the cutoff with the highest cross-validated kappa
+stage1 <- tune_stage(lr_base_oof, song_train$hit)
+plot(cutoff_table(lr_base_oof, song_train$hit), type = "b", pch = 19,
+     xlab = "Cutoff", ylab = "Cross-validated kappa", main = "LR Kappa by Cutoff")
+stage1
+
+cm_lr_1 <- cm_of(lr_base_prob, song_test$hit, stage1$cutoff)
+cm_lr_1
+```
+
+### Stage 2: Interactions, non-linear terms and stepwise selection
+**What changes:** the model's terms. We add a few interactions and squared terms, let stepwise selection drop the ones that don't help, then re-tune the cutoff. **Why:** popularity may depend on combinations (e.g. danceable hip hop) or curves (e.g. year) that a straight-line model can't capture.
+
+```{r}
+# Start from a "kitchen sink" model with a few interactions and squared terms
+# that could matter for popularity (newer songs, danceable rap, loud dance
+# tracks), then let backward stepwise selection keep only the useful terms.
+kitchen_sink <- glm(hit ~ . + I(year^2) + I(duration_sec^2) + I(danceability^2)
+                    + genre_hiphop:danceability + genre_dance:energy
+                    + explicit:genre_hiphop + energy:loudness,
+                    data = song_train, family = "binomial")
+
+lr_step <- step(kitchen_sink, direction = "backward", trace = 0)
+formula(lr_step)
+
+# re-tune the cutoff for the new model
+stage2 <- tune_stage(lr_cv_probs(formula(lr_step)), song_train$hit)
+stage2
+
+lr_step_prob <- predict(lr_step, song_test, type = "response")
+cm_lr_2 <- cm_of(lr_step_prob, song_test$hit, stage2$cutoff)
+cm_lr_2
+```
+
+### Compare all stages
+```{r}
+stage_table(list(
+  "Stage 0: Baseline (0.5 cutoff)"     = cm_lr_0,
+  "Stage 1: Tuned cutoff"              = cm_lr_1,
+  "Stage 2: Stepwise terms + cutoff"   = cm_lr_2),
+  cv_kappa = c(cv0, stage1$cv_kappa, stage2$cv_kappa))
+```
+
+### Final Model
+```{r}
+# Keep Stage 2 only if it improved cross-validated kappa over Stage 1
+use_step <- stage2$cv_kappa > stage1$cv_kappa
+if (use_step) "Final model: Stage 2 (stepwise)" else "Final model: Stage 1 (stepwise did not help)"
+
+song_lm_predict <- if (use_step) lr_step_prob else lr_base_prob
+lr_cutoff <- if (use_step) stage2$cutoff else stage1$cutoff
+names(song_lm_predict) <- rownames(song_test)
+attr(song_lm_predict, "cutoff") <- lr_cutoff   # kept for the stacked model comparison
+cm_lr <- if (use_step) cm_lr_2 else cm_lr_1
+```
 
 ### Save to RDS
 ```{r}
@@ -145,10 +114,5 @@ Accuracy : 0.9543, Sensitivity : 0.78179, Specificity : 0.97370
 saveRDS(song_lm_predict, "rds/lm_predict.rds")
 
 # save confusion matrix to rds
-saveRDS(third_cm_lr, "rds/cm_lr.rds")
+saveRDS(cm_lr, "rds/cm_lr.rds")
 ```
-
-
-
-
-

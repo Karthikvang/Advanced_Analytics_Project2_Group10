@@ -1,2 +1,4 @@
 # Advanced_Analytics_Project2_Group10
-What makes a song go viral? This project uses the song_longevity dataset from Kaggle containing a variety of collected metrics on over 40,000 songs to discover if there are any relationships among recorded variables that can help predict the success of a song.
+Which chart hits become the biggest hits? This project uses the Spotify top hits 1999-2020 dataset (`songs_normalize.csv`, ~2,000 songs) and defines a hit as a song in the top 15% of Spotify popularity. Six models (logistic regression, KNN, ANN, SVM, decision tree, random forest) are each improved in stages and then combined in a stacked decision tree.
+
+Knit `09_Clean_Data.Rmd` first (it creates the `rds/` files), then any model file, or knit `00_Report.Rmd` for the full report. Shared helper functions live in `helpers.R`.
