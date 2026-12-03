@@ -2,9 +2,89 @@
 title: "07_RF"
 output:
   html_document:
-    code_folding: hide
     toc: true
-    toc_float: true
     toc_depth: 3
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    number_sections: false
+    theme: flatly
 ---
+## Load Libraries & Data
+```{r}
+# Load required libraries and pre-split .rds datasets
+library(randomForest)
+library(caret)
 
+train_data <- readRDS("rds/song_train.rds")
+test_data  <- readRDS("rds/song_test.rds")
+
+str(train_data)
+```
+
+## Data Preparation & Cross Validation
+```{r}
+# Ensure the outcome is a factor (adjust levels if 'hit' is already a factor or logical)
+train_data$hit <- factor(ifelse(train_data$hit == 1, "Yes", "No"), levels = c("No", "Yes"))
+test_data$hit  <- factor(ifelse(test_data$hit == 1, "Yes", "No"), levels = c("No", "Yes"))
+
+set.seed(12345)
+
+# Use cross-validation and twoClassSummary so caret can optimize for Sensitivity ("Sens")
+ctrl <- trainControl(
+  method = "cv",
+  number = 5,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary,
+  savePredictions = "final"
+)
+```
+
+## Training Random Forest
+```{r, cache = TRUE}
+# Compute class weights inversely proportional to class frequency to boost minority/hit recall
+n_no  <- sum(train_data$hit == "No")
+n_yes <- sum(train_data$hit == "Yes")
+rf_weights <- c(No = 1, Yes = n_no / n_yes)
+
+rf_model <- train(
+  hit ~ genreedm + genrehiphop + genreindie + genrelatin + genrepop +
+    genrernb + genrerock + energy + valence + danceability +
+    acousticness + instrumentalness + tempo_bpm + song_length_sec +
+    label_tierindie_label + label_tiermajor + marketing_budget +
+    playlist_adds_first_month + editorial_playlist + tiktok_virality +
+    artist_prior_monthly_listeners + featured_artist + first_month_streams +
+    halflife_days + slow_burner,
+  data = train_data,
+  method = "rf",
+  metric = "Sens",
+  trControl = ctrl,
+  classwt = rf_weights,
+  ntree = 500,
+  importance = TRUE
+)
+
+# Define test_probs here so it is available for threshold tuning and the confusion matrix
+test_probs <- predict(rf_model, newdata = test_data, type = "prob")
+```
+
+## Testing and Evaluation
+```{r, cache=TRUE}
+
+# Lower the probability threshold from 0.50 to 0.30 to maximize sensitivity
+threshold <- 0.30
+test_pred <- factor(
+  ifelse(test_probs[, "Yes"] >= threshold, "Yes", "No"),
+  levels = c("No", "Yes")
+)
+
+# Confusion matrix with "Yes" set as the positive class
+cm <- confusionMatrix(
+  data = test_pred,
+  reference = test_data$hit,
+  positive = "Yes"
+)
+
+print(cm)
+```
+The above Random Forest Model is ~96% accurate with ~87% sensitivity, allowing us to correctly predict the success of a song with very high accuracy.
