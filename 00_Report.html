@@ -1912,6 +1912,35 @@ saveRDS(songs, &quot;rds/songs.rds&quot;)</code></pre>
 </div>
 <div id="the-models" class="section level1 tabset tabset-pills">
 <h1 class="tabset tabset-pills">3. The Models</h1>
+<p><strong>How every model is built</strong></p>
+<p>Each model follows the same step-by-step recipe, so the models can be
+compared fairly:</p>
+<ol style="list-style-type: decimal">
+<li><strong>Stage 0: Baseline.</strong> Fit the model with its default
+settings and call a song a hit when its predicted probability is at
+least 0.5.</li>
+<li><strong>Stage 1: Tune the cutoff.</strong> Only ~15% of songs are
+hits, so models rarely give a song a 50%+ chance and the 0.5 cutoff
+misses most hits. We lower the cutoff to the value that gives the
+highest Kappa.</li>
+<li><strong>Later stages: change one setting at a time.</strong> Each
+stage adjusts a single setting of that model (e.g. K for KNN, the kernel
+for SVM, pruning for the decision tree) and re-tunes the cutoff, so we
+can see what each change adds on its own.</li>
+<li><strong>Keep a change only if it helps.</strong> Every choice is
+made on <strong>cross-validated Kappa on the training songs</strong>:
+the training data is split into folds, the model is trained on some
+folds and scored on the one it hasn’t seen. (The random forest uses its
+built-in out-of-bag votes instead.) If a stage doesn’t raise that Kappa,
+it is dropped.</li>
+<li><strong>Report on the test songs.</strong> The test songs are never
+used to choose anything; they only show how each stage performs on new
+songs. Each tab ends with a table of every stage: the training Kappa it
+was chosen on, then its test-set results.</li>
+<li><strong>Save for stacking.</strong> Each final model saves its
+predicted hit probability for every test song. The stacked model uses
+only those probabilities as its inputs.</li>
+</ol>
 <p>Click a tab to see each model, from its baseline through each
 improvement stage.</p>
 <div id="k-means" class="section level2">
@@ -3998,7 +4027,7 @@ summary(stack_base)</code></pre>
 ## C5.0.formula(formula = hit ~ ., data = data)
 ## 
 ## 
-## C5.0 [Release 2.07 GPL Edition]      Thu Dec  3 18:51:16 2026
+## C5.0 [Release 2.07 GPL Edition]      Thu Dec  3 19:18:55 2026
 ## -------------------------------
 ## 
 ## Class specified by attribute `outcome&#39;

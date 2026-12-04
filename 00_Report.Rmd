@@ -81,6 +81,17 @@ knit_module("09_Clean_Data.Rmd")
 
 # 3. The Models {.tabset .tabset-pills}
 
+**How every model is built**
+
+Each model follows the same step-by-step recipe, so the models can be compared fairly:
+
+1. **Stage 0: Baseline.** Fit the model with its default settings and call a song a hit when its predicted probability is at least 0.5.
+2. **Stage 1: Tune the cutoff.** Only ~15% of songs are hits, so models rarely give a song a 50%+ chance and the 0.5 cutoff misses most hits. We lower the cutoff to the value that gives the highest Kappa.
+3. **Later stages: change one setting at a time.** Each stage adjusts a single setting of that model (e.g. K for KNN, the kernel for SVM, pruning for the decision tree) and re-tunes the cutoff, so we can see what each change adds on its own.
+4. **Keep a change only if it helps.** Every choice is made on **cross-validated Kappa on the training songs**: the training data is split into folds, the model is trained on some folds and scored on the one it hasn't seen. (The random forest uses its built-in out-of-bag votes instead.) If a stage doesn't raise that Kappa, it is dropped.
+5. **Report on the test songs.** The test songs are never used to choose anything; they only show how each stage performs on new songs. Each tab ends with a table of every stage: the training Kappa it was chosen on, then its test-set results.
+6. **Save for stacking.** Each final model saves its predicted hit probability for every test song. The stacked model uses only those probabilities as its inputs.
+
 Click a tab to see each model, from its baseline through each improvement stage.
 
 ## K-means
