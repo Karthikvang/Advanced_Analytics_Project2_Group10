@@ -197,6 +197,12 @@ The best model so far is **`r best$Model`** with a Kappa of `r best$Kappa`. Of t
 <!-- TODO (group): say whether the stacked model beats the best individual
 model, and why or why not. -->
 
-# 5. Conclusion
+# 5. Financial Analysis
 
-*The conclusion, financial analysis and recommendations will be added once every model is finished.*
+```{r module-financials, results='asis', echo=FALSE}
+knit_module("10_FINANCIALS.Rmd")
+```
+
+# 6. Conclusion
+
+*The conclusion and recommendations will be added once every model is finished.*

@@ -1,0 +1,133 @@
+---
+title: "Financial Analysis"
+output:
+  html_document:
+    code_folding: hide
+    toc: true
+    toc_float: true
+    toc_depth: 3
+---
+
+### Assumptions and formula
+```{r fin-setup}
+# Inputs from the presentation. Change these two numbers and everything below updates.
+cost_per_song  <- 25000      # cost to push (promote) one song
+revenue_per_hit <- 3000000   # revenue earned by one hit
+
+usd  <- function(x) paste0(ifelse(x < 0, "-", ""), "$", formatC(abs(x), format = "f", digits = 0, big.mark = ","))
+usdm <- function(x) paste0(ifelse(x < 0, "-", ""), "$", formatC(abs(x) / 1e6, format = "f", digits = 1), "M")
+
+# Profit = (hits caught x revenue per hit) - (songs funded x cost per song)
+profit_of <- function(hits_caught, songs_funded) hits_caught * revenue_per_hit - songs_funded * cost_per_song
+```
+
+Profit = (hits caught × `r usd(revenue_per_hit)`) − (songs funded × `r usd(cost_per_song)`).
+
+* **Without the model:** the label funds songs blindly (every song, or a random pick), so the share of funded songs that are hits equals the **base rate**.
+* **With the model:** the label funds only the songs the model predicts to be hits, so the share of funded songs that are hits equals the model's **precision** (hits caught ÷ songs funded).
+
+A push only pays for itself if the song is a hit at least `r round(100 * cost_per_song / revenue_per_hit, 2)`% of the time (`r usd(cost_per_song)` ÷ `r usd(revenue_per_hit)`). Both the base rate and every model's precision are far above that.
+
+### Confusion matrix to money, for every model
+```{r fin-table}
+model_files <- c("Logistic Regression" = "cm_lr", "KNN" = "cm_knn", "ANN" = "cm_ann",
+                 "SVM" = "cm_svm", "Decision Tree" = "cm_dt", "Random Forest" = "cm_rf",
+                 "Stacked Model" = "cm_stacked")
+
+fin_cms <- lapply(model_files, function(f) {
+  path <- file.path("rds", paste0(f, ".rds"))
+  if (file.exists(path)) readRDS(path) else if (exists(f, envir = globalenv())) get(f, envir = globalenv()) else NULL
+})
+fin_cms <- fin_cms[!sapply(fin_cms, is.null)]            # keep finished models only
+
+fin <- do.call(rbind, lapply(names(fin_cms), function(m) {
+  cm <- fin_cms[[m]]
+  tb <- cm$table                                         # rows = predicted, columns = actual
+  tp <- tb["1", "1"]; fp <- tb["1", "0"]; fn <- tb["0", "1"]
+  n <- sum(tb); hits <- tp + fn; funded <- tp + fp
+  ci <- prop.test(tp, funded, correct = FALSE)$conf.int  # 95% range for the precision
+  data.frame(Model = m, Kappa = unname(cm$overall["Kappa"]),
+             Songs = n, Hits = hits, Funded = funded, Hits_caught = tp, Missed = fn,
+             Base_rate = hits / n, Precision = tp / funded,
+             Prec_low = ci[1], Prec_high = ci[2])
+}))
+
+# The slide's number: the same 100 songs are funded either way, so the cost cancels
+# and the extra profit is simply the extra hits x revenue per hit.
+fin$Extra_hits_100   <- 100 * (fin$Precision - fin$Base_rate)
+fin$Extra_profit_100 <- fin$Extra_hits_100 * revenue_per_hit
+fin$Extra_low_100    <- 100 * (fin$Prec_low  - fin$Base_rate) * revenue_per_hit
+fin$Extra_high_100   <- 100 * (fin$Prec_high - fin$Base_rate) * revenue_per_hit
+fin <- fin[order(-fin$Extra_profit_100), ]
+
+knitr::kable(data.frame(
+  Model = fin$Model,
+  `Base rate` = paste0(round(100 * fin$Base_rate, 1), "%"),
+  Precision = paste0(round(100 * fin$Precision, 1), "%"),
+  `Extra hits per 100 funded` = round(fin$Extra_hits_100, 1),
+  `Extra profit per 100 funded` = usdm(fin$Extra_profit_100),
+  `95% range` = paste0(usdm(fin$Extra_low_100), " to ", usdm(fin$Extra_high_100)),
+  check.names = FALSE),
+  caption = "Extra profit per 100 songs funded: model-picked songs vs. blindly picked songs")
+```
+
+*The stacked model is scored only on the half of the test songs it did not learn from, so its base rate differs slightly. The 95% range reflects that precision is measured on a limited number of funded songs.*
+
+```{r fin-headline}
+# Headline model = best Kappa, the same rule the comparison section uses.
+head_m  <- fin[which.max(fin$Kappa), ]
+x_base  <- 100 * head_m$Base_rate
+y_prec  <- 100 * head_m$Precision
+z_extra <- head_m$Extra_profit_100
+```
+
+Using the best model by Kappa (**`r head_m$Model`**):
+
+| Statistic | Value |
+|---|---|
+| base rate (no model) | **`r round(x_base, 1)`%** |
+| precision (with model) | **`r round(y_prec, 1)`%** |
+| extra profit per 100 songs funded | **`r usdm(z_extra)`** |
+
+Funding 100 songs blindly yields about `r round(x_base)` hits (`r usdm(x_base * revenue_per_hit)` revenue). Funding 100 songs the model flags yields about `r round(y_prec)` hits (`r usdm(y_prec * revenue_per_hit)`). Both cost `r usdm(100 * cost_per_song)`, so the difference is `r usdm(z_extra)` of extra profit per 100 songs funded.
+
+```{r fin-chart, fig.height = 4}
+op <- par(mar = c(4, 11, 3, 1))
+bp <- barplot(rev(fin$Extra_profit_100 / 1e6), names.arg = rev(fin$Model), horiz = TRUE, las = 1,
+              col = "#1DB954", xlab = "Extra profit per 100 songs funded ($ millions)",
+              main = "Value of picking songs with the model", xlim = c(0, max(fin$Extra_high_100 / 1e6) * 1.05))
+segments(rev(fin$Extra_low_100 / 1e6), bp, rev(fin$Extra_high_100 / 1e6), bp, lwd = 2)
+par(op)
+```
+
+### A caution: the model vs. funding every song
+```{r fin-all}
+# Whole-test-set comparison: fund everything, or fund only what the model flags.
+fin$Profit_fund_all <- profit_of(fin$Hits, fin$Songs)
+fin$Profit_model    <- profit_of(fin$Hits_caught, fin$Funded)
+# Promotion cost per song above which the model beats funding everything.
+# (Funding the extra songs adds Missed x revenue but costs (Songs - Funded) x cost.)
+fin$Breakeven_cost  <- fin$Missed * revenue_per_hit / (fin$Songs - fin$Funded)
+
+knitr::kable(data.frame(
+  Model = fin$Model,
+  `Songs funded` = paste0(fin$Funded, " of ", fin$Songs),
+  `Profit, model` = usdm(fin$Profit_model),
+  `Profit, fund all` = usdm(fin$Profit_fund_all),
+  `Model minus fund all` = usdm(fin$Profit_model - fin$Profit_fund_all),
+  `Break-even cost per song` = usd(round(fin$Breakeven_cost, -3)),
+  check.names = FALSE),
+  caption = "Whole test set: fund only predicted hits vs. fund every song")
+head_all <- fin[fin$Model == head_m$Model, ]
+```
+
+The per-100 comparison above holds the number of funded songs fixed, which is the right comparison when the label's budget caps how many songs it can push. If the label could instead push **every** song, the picture is different: a hit earns `r round(revenue_per_hit / cost_per_song)` times what a push costs, so each missed hit is expensive. For the `r head_all$Model`, funding all `r head_all$Songs` test songs would earn about `r usdm(head_all$Profit_fund_all)`, against `r usdm(head_all$Profit_model)` when funding only the `r head_all$Funded` songs it flags, because it misses `r head_all$Missed` hits.
+
+The model beats "fund everything" only when a push costs more than roughly **`r usd(round(head_all$Breakeven_cost, -3))`** per song (about `r round(head_all$Breakeven_cost / cost_per_song)` times the assumed `r usd(cost_per_song)`), or when the label cannot afford to push every song. The case for the model is therefore **budget-limited** decisions and **costlier campaigns**, not a catalog where pushing every song is cheap.
+
+### Assumptions to keep in mind
+
+* The `r usd(cost_per_song)` push cost and `r usd(revenue_per_hit)` hit revenue come from the presentation and are applied the same to every song.
+* A "hit" here is a top-15% popularity song, and every hit is assumed to earn the full `r usd(revenue_per_hit)`; the model predicts hits, it does not cause them.
+* Profits are not discounted, and the push cost is assumed to be the only cost.
+* Results are measured on the test songs only; real-world precision will vary, as the 95% ranges show.
