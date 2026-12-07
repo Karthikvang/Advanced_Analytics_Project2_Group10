@@ -15,11 +15,11 @@ source("helpers.R")
 
 # Each model saved its predicted hit probability for every TEST song.
 # These probabilities are the only inputs to the stacked model.
-song_test <- readRDS("rds/song_test.rds")
+song_test <- readRDS(rds_path("song_test"))
 stack_files <- c(lr = "lm_predict", knn = "knn_predict", ann = "ann_predict",
                  svm = "svm_predict", dt = "dt_predict", rf = "rf_predict")
 
-model_probs <- lapply(stack_files, function(f) readRDS(file.path("rds", paste0(f, ".rds"))))
+model_probs <- lapply(stack_files, function(f) readRDS(rds_path(f)))
 model_cutoffs <- sapply(model_probs, attr, "cutoff")   # cutoff each model chose
 
 stacked <- data.frame(lapply(model_probs, function(p) unname(p[rownames(song_test)])))  # line up by song
@@ -91,7 +91,15 @@ stage1
 
 set.seed(12345)
 stack_cost <- stack_fit(stack_train, stage1$fn_cost)
+```
+
+**The stacked tree.** It splits on the six models' predicted hit probabilities, so each split shows which model it trusts at that point.
+
+```{r stack-tree-plot, fig.width=9, fig.height=5}
 plot(stack_cost, main = "Stacked Decision Tree")
+```
+
+```{r}
 
 cm_stack_1 <- confusionMatrix(predict(stack_cost, stack_test), stack_test$hit, positive = "1")
 cm_stack_1
@@ -125,5 +133,5 @@ knitr::kable(round(same_songs, 4),
 ### Final Model
 ```{r}
 cm_stacked <- cm_stack_1
-saveRDS(cm_stacked, "rds/cm_stacked.rds")
+saveRDS(cm_stacked, rds_path("cm_stacked"))
 ```

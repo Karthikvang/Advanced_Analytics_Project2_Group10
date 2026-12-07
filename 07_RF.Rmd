@@ -14,8 +14,8 @@ library(randomForest)
 source("helpers.R")
 
 # Like a single tree, a forest does not need normalized data
-song_train <- readRDS("rds/song_train.rds")
-song_test <- readRDS("rds/song_test.rds")
+song_train <- readRDS(rds_path("song_train"))
+song_test <- readRDS(rds_path("song_test"))
 
 # A random forest gives free validation: each tree is trained on a bootstrap
 # sample, so every training song has "out-of-bag" (OOB) predictions from the
@@ -97,6 +97,11 @@ cm_rf_3 <- cm_of(rf_tuned_prob, song_test$hit, stage3$cutoff)
 cm_rf_3
 
 varImpPlot(rf_tuned, main = "Random Forest Variable Importance")
+
+# Out-of-bag error as trees are added: the curves flatten out, showing 500
+# trees are enough. Black = overall, red = non-hits, green = hits.
+plot(rf_tuned, main = "Random Forest OOB Error by Number of Trees")
+legend("right", legend = colnames(rf_tuned$err.rate), col = 1:3, lty = 1:3)
 ```
 
 ### Compare all stages
@@ -121,6 +126,6 @@ cm_rf <- cm_rf_3
 
 ### Save to RDS
 ```{r}
-saveRDS(song_rf_predict, "rds/rf_predict.rds")
-saveRDS(cm_rf, "rds/cm_rf.rds")
+saveRDS(song_rf_predict, rds_path("rf_predict"))
+saveRDS(cm_rf, rds_path("cm_rf"))
 ```

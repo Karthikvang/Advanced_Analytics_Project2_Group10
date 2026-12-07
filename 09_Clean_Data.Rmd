@@ -11,6 +11,7 @@ output:
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+source("helpers.R")
 ```
 
 ### Load Data
@@ -59,25 +60,29 @@ nrow(songs)
 
 ### Define a hit
 ```{r}
-# Every song in this data was already a chart hit, so we define a "hit" as a
-# song in the top 15% of Spotify popularity.
-hit_cutoff <- unname(quantile(songs$popularity, 0.85))
-songs$hit  <- factor(ifelse(songs$popularity >= hit_cutoff, "1", "0"), levels = c("0", "1"))
+# A hit is a song in the top 15% of Spotify popularity among songs from the
+# SAME release year (every song in this data was already a chart hit).
+# 1998 and 2020 hold only 1 and 3 songs: too few to rank a "top 15%" within
+# the year, so those partial years are dropped.
+year_counts <- table(songs$year)
+songs <- songs[songs$year %in% as.numeric(names(year_counts[year_counts >= 30])), ]
 
-hit_cutoff
+# overall_cutoff is kept only for the comparison graphs below
+overall_cutoff <- unname(quantile(songs$popularity, 0.85))
+year_cutoff    <- ave(songs$popularity, songs$year, FUN = function(p) quantile(p, 0.85))
+songs$hit <- factor(ifelse(songs$popularity >= year_cutoff, "1", "0"), levels = c("0", "1"))
+
 prop.table(table(songs$hit))
 ```
-A song is a hit when its popularity is at least `r hit_cutoff`, which makes
-`r round(100 * mean(songs$hit == "1"), 1)`% of songs hits. Popularity is then
-removed from the predictors, because it *is* the answer.
+A song is a hit when its popularity is in the top 15% of songs **released in the same year**. The popularity needed ranges from `r min(year_cutoff)` to `r max(year_cutoff)` depending on the year, and `r round(100 * mean(songs$hit == "1"), 1)`% of songs are hits. The graphs below show why.
+Popularity is then removed from the predictors, because it *is* the answer.
 
 ### Exploratory Data Analysis
 ```{r}
 library(ggplot2)
 ggplot(songs, aes(x = popularity, fill = hit)) +
   geom_histogram(binwidth = 2) +
-  geom_vline(xintercept = hit_cutoff, linetype = "dashed") +
-  labs(title = "Spotify Popularity (dashed line = hit cutoff)",
+  labs(title = "Spotify Popularity (hits = top 15% of their release year)",
        x = "Popularity", y = "Number of Songs", fill = "Hit")
 
 # Hit rate by genre tag
@@ -85,11 +90,98 @@ genre_cols <- grep("^genre_", names(songs), value = TRUE)
 sapply(genre_cols, function(g) round(mean(songs$hit[songs[[g]] == 1] == "1"), 3))
 ```
 
+### Why a hit is defined within each release year
+
+```{r year-trend, fig.width=9, fig.height=4.5}
+# Per-year summary: how many songs, what share would be a hit under ONE
+# overall cutoff, and what share is a hit under the within-year definition
+by_year <- do.call(rbind, lapply(split(songs, songs$year), function(d) data.frame(
+  year           = d$year[1],
+  songs          = nrow(d),
+  median_pop     = median(d$popularity),
+  year_cutoff    = unname(quantile(d$popularity, 0.85)),
+  overall_rate   = mean(d$popularity >= overall_cutoff),
+  within_rate    = mean(d$hit == "1"))))
+
+# 1. Every year is sampled about equally: the data is not skewed towards any era
+ggplot(by_year, aes(x = year, y = songs)) +
+  geom_col(fill = "grey60") +
+  labs(title = "1. Songs per release year: the sample is balanced",
+       subtitle = "About 80-100 top songs from every year",
+       x = "Release year", y = "Number of songs")
+```
+
+**1. The sampling is balanced.** The data holds roughly the same number of top songs from every year, so the songs themselves are not skewed towards any era.
+
+```{r year-popularity, fig.width=9, fig.height=4.5}
+# 2. Popularity rises with release year
+ggplot(songs, aes(x = factor(year), y = popularity)) +
+  geom_boxplot(fill = "grey85", outlier.size = 0.6) +
+  geom_hline(yintercept = overall_cutoff, linetype = "dashed", colour = "firebrick") +
+  geom_point(data = by_year, aes(x = factor(year), y = year_cutoff),
+             colour = "#1b9e77", size = 2.5, shape = 18) +
+  annotate("text", x = 1.5, y = overall_cutoff + 3, hjust = 0, colour = "firebrick", size = 3.2,
+           label = paste0("one overall hit cutoff (", overall_cutoff, ")")) +
+  labs(title = "2. Newer songs are more popular on Spotify today",
+       subtitle = "Boxes = popularity of each year's songs; green diamonds = each year's own top-15% cutoff",
+       x = "Release year", y = "Spotify popularity") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+**2. But popularity is not.** Spotify's popularity score is a snapshot taken when the data was collected, and it is driven by *recent* streams. A hit from 2018 is still played a lot; a hit from 2003 has faded, and older songs also missed Spotify's growth after ~2012. So the median popularity climbs from about 60 to the low 70s. With one overall cutoff (red line), far more recent songs clear the bar.
+
+```{r year-hit-rate, fig.width=9, fig.height=4.5}
+# 3. Share of each year's songs that count as hits under each definition
+rates <- rbind(
+  data.frame(year = by_year$year, rate = by_year$overall_rate, definition = "One overall cutoff"),
+  data.frame(year = by_year$year, rate = by_year$within_rate,  definition = "Top 15% within each year (our definition)"))
+ggplot(rates, aes(x = year, y = rate, colour = definition)) +
+  geom_hline(yintercept = 0.15, linetype = "dotted") +
+  geom_line(linewidth = 1) + geom_point(size = 2) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_colour_manual(values = c("firebrick", "#1b9e77")) +
+  labs(title = "3. Share of each year's songs labelled a hit",
+       x = "Release year", y = "Share of songs that are hits", colour = NULL) +
+  theme(legend.position = "bottom")
+
+# hit rate before and after 2012 under the overall cutoff
+round(tapply(songs$popularity >= overall_cutoff, songs$year >= 2012, mean), 3)
+```
+
+**3. So a single cutoff mostly measures how recent a song is.** Under one overall cutoff, about 8% of songs from before 2012 are hits against about 27% of later songs (red). A decision tree trained on that label splits on year first. Year cannot help a label choose between *this* year's releases, which all share the same year. Ranking each song only against songs from its own year (green) makes every year about 15% hits, so the models must learn what makes a song stand out **among its peers**.
+
+```{r year-features, fig.width=9, fig.height=4.5}
+# 4. Some song features also drift over time, so they can stand in for year
+drift <- do.call(rbind, lapply(split(songs, songs$year), function(d) data.frame(
+  year = d$year[1],
+  `Explicit lyrics` = mean(d$explicit),
+  `Hip hop tag` = mean(d$genre_hiphop),
+  `Rock / metal tag` = mean(d$genre_rock),
+  check.names = FALSE)))
+drift_long <- reshape(drift, direction = "long", varying = names(drift)[-1], v.names = "share",
+                      timevar = "feature", times = names(drift)[-1], idvar = "year")
+ggplot(drift_long, aes(x = year, y = share, colour = feature)) +
+  geom_line(linewidth = 1) + geom_point(size = 1.8) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "4. Some song traits change with the era",
+       x = "Release year", y = "Share of that year's songs", colour = NULL) +
+  theme(legend.position = "bottom")
+
+# average song length (seconds) by year
+round(tapply(songs$duration_sec, songs$year, mean))
+```
+
+**4. Dropping year alone is not enough.** Song traits shift with the era (shorter songs, more explicit lyrics, rock fading), so a model without year can still learn "sounds like a recent song" and pick up the same recency effect indirectly. Defining a hit within each year removes the effect at its source, in the label itself.
+
 ### Final data set
 ```{r}
 # all predictors are already numeric, so no dummy coding is needed
 songs$popularity <- NULL
 dummies <- songs
+
+# Release year is left out of the predictors, so the models must rely on a
+# song's sound, explicit flag and genre alone.
+dummies$year <- NULL
 str(dummies)
 ```
 
@@ -136,13 +228,13 @@ summary(song_train_norm)
 
 ### Load into RDS
 ```{r}
-saveRDS(song_train, "rds/song_train.rds")
-saveRDS(song_test, "rds/song_test.rds")
+saveRDS(song_train, rds_path("song_train"))
+saveRDS(song_test, rds_path("song_test"))
 
 # normalized versions
-saveRDS(song_train_norm, "rds/song_train_norm.rds")
-saveRDS(song_test_norm, "rds/song_test_norm.rds")
+saveRDS(song_train_norm, rds_path("song_train_norm"))
+saveRDS(song_test_norm, rds_path("song_test_norm"))
 
 # full cleaned data set
-saveRDS(songs, "rds/songs.rds")
+saveRDS(songs, rds_path("songs"))
 ```

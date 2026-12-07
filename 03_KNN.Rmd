@@ -18,8 +18,8 @@ source("helpers.R")
 ```{r}
 # get the min-max normalized train and test data from rds
 # (created in 09_Clean_Data.Rmd, same 50/50 split used by the other models)
-song_train <- readRDS("rds/song_train_norm.rds")
-song_test <- readRDS("rds/song_test_norm.rds")
+song_train <- readRDS(rds_path("song_train_norm"))
+song_test <- readRDS(rds_path("song_test_norm"))
 
 # KNN is distance based, so it needs all-numeric predictors on the same scale.
 # The rds data is already min-max normalized.
@@ -128,8 +128,8 @@ cm_knn <- cm_knn_2
 ### Save to RDS
 ```{r}
 # save probabilities to rds to be used in stacked model
-saveRDS(song_knn_predict, "rds/knn_predict.rds")
+saveRDS(song_knn_predict, rds_path("knn_predict"))
 
 # save confusion matrix to rds
-saveRDS(cm_knn, "rds/cm_knn.rds")
+saveRDS(cm_knn, rds_path("cm_knn"))
 ```

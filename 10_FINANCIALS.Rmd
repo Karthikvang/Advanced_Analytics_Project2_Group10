@@ -10,6 +10,7 @@ output:
 
 ### Assumptions and formula
 ```{r fin-setup}
+source("helpers.R")   # rds_path(): files in rds/
 # Inputs from the presentation. Change these two numbers and everything below updates.
 cost_per_song  <- 25000      # cost to push (promote) one song
 revenue_per_hit <- 3000000   # revenue earned by one hit
@@ -35,7 +36,7 @@ model_files <- c("Logistic Regression" = "cm_lr", "KNN" = "cm_knn", "ANN" = "cm_
                  "Stacked Model" = "cm_stacked")
 
 fin_cms <- lapply(model_files, function(f) {
-  path <- file.path("rds", paste0(f, ".rds"))
+  path <- rds_path(f)
   if (file.exists(path)) readRDS(path) else if (exists(f, envir = globalenv())) get(f, envir = globalenv()) else NULL
 })
 fin_cms <- fin_cms[!sapply(fin_cms, is.null)]            # keep finished models only

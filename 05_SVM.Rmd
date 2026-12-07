@@ -14,8 +14,8 @@ library(kernlab)
 source("helpers.R")
 
 # ksvm rescales every predictor itself, so the un-normalized data is used
-svm_train <- readRDS("rds/song_train.rds")
-svm_test <- readRDS("rds/song_test.rds")
+svm_train <- readRDS(rds_path("song_train"))
+svm_test <- readRDS(rds_path("song_test"))
 
 # 5-fold cross validation on the TRAINING data. Every stage is chosen on
 # cross-validated kappa, so the test data is only used to report results.
@@ -153,6 +153,6 @@ cm_svm <- cm_svm_4
 
 ### Save to RDS
 ```{r}
-saveRDS(song_svm_predict, "rds/svm_predict.rds")
-saveRDS(cm_svm, "rds/cm_svm.rds")
+saveRDS(song_svm_predict, rds_path("svm_predict"))
+saveRDS(cm_svm, rds_path("cm_svm"))
 ```

@@ -18,8 +18,8 @@ source("helpers.R")
 ```{r}
 # A tree splits on one variable at a time, so rescaling does not change it;
 # the un-normalized data keeps the splits readable (e.g. year > 2015).
-song_train <- readRDS("rds/song_train.rds")
-song_test <- readRDS("rds/song_test.rds")
+song_train <- readRDS(rds_path("song_train"))
+song_test <- readRDS(rds_path("song_test"))
 
 # 5-fold cross validation on the TRAINING data. Every stage is chosen on
 # cross-validated kappa, so the test data is only used to report results.
@@ -102,6 +102,12 @@ cm_dt_2 <- cm_of(dt_pruned_prob, song_test$hit, stage2$cutoff)
 cm_dt_2
 ```
 
+**The pruned tree.** Each box is a split on one variable; each bar at the bottom shows the share of hits (dark) among the training songs that land in that leaf.
+
+```{r dt-tree-plot, fig.width=16, fig.height=9}
+plot(dt_pruned, main = "Pruned Decision Tree (Stage 2)")
+```
+
 ### Stage 3: Boosting (tune trials, and re-tune the cutoff)
 **What changes:** boosting. Several trees are built in a row, each focusing on the songs the earlier ones got wrong, and they vote. **Why:** a team of trees is usually more accurate and gives smoother probabilities than one tree.
 
@@ -151,6 +157,6 @@ cm_dt <- cm_dt_3
 
 ### Save to RDS
 ```{r}
-saveRDS(song_dt_predict, "rds/dt_predict.rds")
-saveRDS(cm_dt, "rds/cm_dt.rds")
+saveRDS(song_dt_predict, rds_path("dt_predict"))
+saveRDS(cm_dt, rds_path("cm_dt"))
 ```

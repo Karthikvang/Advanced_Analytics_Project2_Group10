@@ -9,8 +9,9 @@ output:
 ---
 ### Load in Data
 ```{r}
+source("helpers.R")
 # get the cleaned full data from rds (created in 09_Clean_Data.Rmd)
-song <- readRDS("rds/songs.rds")
+song <- readRDS(rds_path("songs"))
 str(song)
 ```
 

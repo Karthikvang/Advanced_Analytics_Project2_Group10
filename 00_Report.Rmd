@@ -28,6 +28,8 @@ knitr::opts_chunk$set(message = FALSE, warning = FALSE)
 # labels so they can all be knitted into this one report.
 options(knitr.duplicate.label = "allow")
 
+source("helpers.R")
+
 # knit_module(): knits one numbered file INTO this report.
 # Each file has its own YAML header (so it can be knit alone); we strip that
 # header off so this report keeps a single title and table of contents.
@@ -49,14 +51,16 @@ knit_module <- function(file) {
 
 ```{r intro-data}
 raw <- read.csv("songs_normalize.csv", stringsAsFactors = FALSE)
-clean <- readRDS("rds/songs.rds")     # created by 09_Clean_Data.Rmd
+clean <- readRDS("rds/songs.rds")     # created by 09_Clean_Data.Rmd (used only for the intro's overview numbers)
 ```
 
 ## The situation
 
-A record label releases far more songs than it can afford to promote. Marketing budget, playlist pitching and social-media pushes have to be rationed. Our data has `r format(nrow(raw), big.mark = ",")` Spotify top hits from 1999 to 2020, with each song's audio features (danceability, energy, loudness, tempo...), year, explicit flag, genre tags and its Spotify popularity score. Even among chart hits, only a few songs stay hugely popular for years. We call a song a **hit** when it is in the **top 15% of popularity**. The question for this analysis is:
+A record label releases far more songs than it can afford to promote. Marketing budget, playlist pitching and social-media pushes have to be rationed. Our data has `r format(nrow(raw), big.mark = ",")` Spotify top hits from 1999 to 2020, with each song's audio features (danceability, energy, loudness, tempo...), year, explicit flag, genre tags and its Spotify popularity score. Even among chart hits, only a few songs stay hugely popular for years. We call a song a **hit** when it is in the **top 15% of popularity among songs released in the same year**. The question for this analysis is:
 
 > **Can we predict, from a song's sound and genre, which songs will become the biggest hits?**
+
+> **A hit is a song in the top 15% of popularity among songs released in the same year**, and release year is left out of the models. With one overall cutoff, newer songs are far more often "hits" because Spotify popularity rewards recent streaming (Section 2 shows this). Ranking each song against its own year removes that effect, so the models must find what makes a song stand out among its peers, which is the choice a label actually faces with new releases.
 
 ## Who this is for
 
@@ -156,7 +160,7 @@ models <- data.frame(
 )
 
 get_cm <- function(name) {
-  path <- file.path("rds", paste0(name, ".rds"))
+  path <- rds_path(name)
   if (file.exists(path)) return(readRDS(path))
   if (exists(name, envir = globalenv())) return(get(name, envir = globalenv()))
   NULL

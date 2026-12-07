@@ -13,8 +13,8 @@ output:
 source("helpers.R")
 
 # get train and test data from rds (created in 09_Clean_Data.Rmd)
-song_train <- readRDS("rds/song_train.rds")
-song_test <- readRDS("rds/song_test.rds")
+song_train <- readRDS(rds_path("song_train"))
+song_test <- readRDS(rds_path("song_test"))
 str(song_train)
 
 # 10-fold cross validation on the TRAINING data. Every stage is chosen on
@@ -69,9 +69,12 @@ cm_lr_1
 # Start from a "kitchen sink" model with a few interactions and squared terms
 # that could matter for popularity (newer songs, danceable rap, loud dance
 # tracks), then let backward stepwise selection keep only the useful terms.
-kitchen_sink <- glm(hit ~ . + I(year^2) + I(duration_sec^2) + I(danceability^2)
-                    + genre_hiphop:danceability + genre_dance:energy
-                    + explicit:genre_hiphop + energy:loudness,
+# (the squared year term is only added when year is one of the predictors)
+year_sq <- if ("year" %in% names(song_train)) "+ I(year^2)" else ""
+kitchen_sink <- glm(as.formula(paste(
+                      "hit ~ .", year_sq, "+ I(duration_sec^2) + I(danceability^2)",
+                      "+ genre_hiphop:danceability + genre_dance:energy",
+                      "+ explicit:genre_hiphop + energy:loudness")),
                     data = song_train, family = "binomial")
 
 lr_step <- step(kitchen_sink, direction = "backward", trace = 0)
@@ -111,8 +114,8 @@ cm_lr <- if (use_step) cm_lr_2 else cm_lr_1
 ### Save to RDS
 ```{r}
 # save probabilities to rds to be used in stacked model
-saveRDS(song_lm_predict, "rds/lm_predict.rds")
+saveRDS(song_lm_predict, rds_path("lm_predict"))
 
 # save confusion matrix to rds
-saveRDS(cm_lr, "rds/cm_lr.rds")
+saveRDS(cm_lr, rds_path("cm_lr"))
 ```

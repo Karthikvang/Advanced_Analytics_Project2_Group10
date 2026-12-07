@@ -3,6 +3,13 @@
 
 library(caret)
 
+# Where the rds files live
+rds_path <- function(name) {
+  dir <- "rds"
+  dir.create(dir, showWarnings = FALSE)
+  file.path(dir, paste0(name, ".rds"))
+}
+
 # Turn hit probabilities into 0/1 predictions
 to_bin <- function(prob, cutoff = 0.5) {
   factor(ifelse(prob >= cutoff, "1", "0"), levels = c("0", "1"))
