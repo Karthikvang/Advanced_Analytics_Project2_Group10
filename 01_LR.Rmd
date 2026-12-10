@@ -45,11 +45,11 @@ lr_base_prob <- predict(lr_base, song_test, type = "response")
 cm_lr_0 <- cm_of(lr_base_prob, song_test$hit)
 cm_lr_0
 ```
-With a 0.5 cutoff the model rarely calls a song a hit, because only ~15% of
+With a 0.5 cutoff the model rarely calls a song a hit, because only ~17% of
 songs are hits.
 
 ### Stage 1: Tune the cutoff
-**What changes:** only the cutoff. The model stays the same, but we lower the probability needed to call a song a hit. **Why:** with only ~15% hits, the model almost never gives a song a 50%+ chance, so a 0.5 cutoff misses nearly every hit.
+**What changes:** only the cutoff. The model stays the same, but we lower the probability needed to call a song a hit. **Why:** with only ~17% hits, the model almost never gives a song a 50%+ chance, so a 0.5 cutoff misses nearly every hit.
 
 ```{r}
 # Keep the same model, but find the cutoff with the highest cross-validated kappa
@@ -62,23 +62,42 @@ cm_lr_1 <- cm_of(lr_base_prob, song_test$hit, stage1$cutoff)
 cm_lr_1
 ```
 
-### Stage 2: Interactions, non-linear terms and stepwise selection
-**What changes:** the model's terms. We add a few interactions and squared terms, let stepwise selection drop the ones that don't help, then re-tune the cutoff. **Why:** popularity may depend on combinations (e.g. danceable hip hop) or curves (e.g. year) that a straight-line model can't capture.
+### Stage 2: All predictors + interactions, with stepwise selection
+**What changes:** we keep every predictor and add six interactions, let backward stepwise selection drop the interactions that don't help, then re-tune the cutoff. **Why:** a trait can matter differently depending on the song's genre or sound, which a model with only main effects cannot capture.
+
+The interactions we test, each with the hypothesis behind it:
+
+* **Hip hop × danceability:** danceable rap crosses over onto party and workout playlists, so it keeps being streamed long after release.
+* **Pop × acousticness:** stripped-back acoustic pop ballads may outlast heavily produced pop songs that sound dated quickly.
+* **Rock × energy:** the rock songs that stay popular are likely the high-energy anthems rather than slower rock tracks.
+* **Pop × explicit:** explicit lyrics may hold back pop songs, which rely on radio and family-friendly playlists, more than other genres.
+* **Dance × energy:** dance and electronic tracks are judged on their energy, so energy may matter more for them than for other songs.
+* **Danceability × valence:** songs that are both danceable and happy-sounding suit the mood playlists that drive repeat streams.
 
 ```{r}
-# Start from a "kitchen sink" model with a few interactions and squared terms
-# that could matter for popularity (newer songs, danceable rap, loud dance
-# tracks), then let backward stepwise selection keep only the useful terms.
-# (the squared year term is only added when year is one of the predictors)
-year_sq <- if ("year" %in% names(song_train)) "+ I(year^2)" else ""
-kitchen_sink <- glm(as.formula(paste(
-                      "hit ~ .", year_sq, "+ I(duration_sec^2) + I(danceability^2)",
-                      "+ genre_hiphop:danceability + genre_dance:energy",
-                      "+ explicit:genre_hiphop + energy:loudness")),
-                    data = song_train, family = "binomial")
+# Start from every predictor plus the six interactions above. Backward
+# stepwise selection (by AIC) may drop interactions, but every predictor is
+# kept: the "lower" scope is the full main-effects model.
+all_main <- setdiff(names(song_train), "hit")
+interactions <- c("genre_hiphop:danceability", "genre_pop:acousticness", "genre_rock:energy",
+                  "genre_pop:explicit", "genre_dance:energy", "danceability:valence")
+full_formula <- reformulate(c(all_main, interactions), response = "hit")
+kitchen_sink <- glm(full_formula, data = song_train, family = "binomial")
 
-lr_step <- step(kitchen_sink, direction = "backward", trace = 0)
-formula(lr_step)
+lr_step <- step(kitchen_sink, direction = "backward", trace = 0,
+                scope = list(lower = reformulate(all_main, response = "hit"), upper = full_formula))
+
+# Test of each hypothesis: the interaction's p-value in the full model, and
+# whether stepwise selection kept it
+# (R may write an interaction's variables in either order, so compare them sorted)
+same_term <- function(x) sapply(strsplit(x, ":"), function(v) paste(sort(v), collapse = ":"))
+kept_int <- interactions[same_term(interactions) %in% same_term(attr(terms(lr_step), "term.labels"))]
+full_co <- summary(kitchen_sink)$coefficients
+int_p <- full_co[match(same_term(interactions), same_term(rownames(full_co))), "Pr(>|z|)"]
+knitr::kable(data.frame(Interaction = interactions, `p-value (full model)` = signif(int_p, 2),
+                        `Kept by stepwise?` = ifelse(interactions %in% kept_int, "yes", "no"),
+                        check.names = FALSE),
+             row.names = FALSE, caption = "Each interaction hypothesis tested")
 
 # re-tune the cutoff for the new model
 stage2 <- tune_stage(lr_cv_probs(formula(lr_step)), song_train$hit)
@@ -89,12 +108,14 @@ cm_lr_2 <- cm_of(lr_step_prob, song_test$hit, stage2$cutoff)
 cm_lr_2
 ```
 
+Stepwise selection kept **`r if (length(kept_int) > 0) paste(kept_int, collapse = ", ") else "none"`** of the six interactions. `r if (length(kept_int) == 0) "None of the hypotheses is supported: no interaction is significant, and dropping them all makes the model simpler without losing anything. Stage 2 therefore ends up identical to Stage 1." else if (length(kept_int) < length(interactions)) paste0("The others did not improve the model enough to keep.") else ""` The way each trait affects a song's chances does not depend on its genre or sound in any way these songs can show.
+
 ### Compare all stages
 ```{r}
 stage_table(list(
   "Stage 0: Baseline (0.5 cutoff)"     = cm_lr_0,
   "Stage 1: Tuned cutoff"              = cm_lr_1,
-  "Stage 2: Stepwise terms + cutoff"   = cm_lr_2),
+  "Stage 2: + interactions (stepwise) + cutoff" = cm_lr_2),
   cv_kappa = c(cv0, stage1$cv_kappa, stage2$cv_kappa))
 ```
 
@@ -109,6 +130,36 @@ lr_cutoff <- if (use_step) stage2$cutoff else stage1$cutoff
 names(song_lm_predict) <- rownames(song_test)
 attr(song_lm_predict, "cutoff") <- lr_cutoff   # kept for the stacked model comparison
 cm_lr <- if (use_step) cm_lr_2 else cm_lr_1
+```
+
+### Interpreting the final model
+```{r lr-interpret}
+lr_final <- if (use_step) lr_step else lr_base
+co <- summary(lr_final)$coefficients[-1, , drop = FALSE]
+lr_effects <- data.frame(
+  Predictor = rownames(co),
+  Effect = ifelse(co[, "Pr(>|z|)"] >= 0.05, "no clear effect",
+                  ifelse(co[, "Estimate"] > 0, "more likely a hit", "less likely a hit")),
+  `p-value` = signif(co[, "Pr(>|z|)"], 2),
+  check.names = FALSE)
+lr_effects <- lr_effects[order(lr_effects$`p-value`), ]
+knitr::kable(lr_effects, row.names = FALSE,
+             caption = "Final logistic regression: direction of each predictor's effect and its p-value (below 0.05 = clear effect)")
+s <- interp_stats(cm_lr)
+pv <- function(v) lr_effects$`p-value`[lr_effects$Predictor == v]
+```
+
+**What the model says.** The final model is `r if (use_step) "the Stage 2 model with interactions" else "the plain model with every predictor (Stage 1), because adding the interactions did not improve cross-validated Kappa"`. A predictor with a p-value below 0.05 has a clear effect on a song's chances, holding everything else fixed:
+
+* **Genre drives the predictions.** A rock / metal tag makes a song more likely to be a hit (p = `r pv("genre_rock")`). Pop (p = `r pv("genre_pop")`) and R&B (p = `r pv("genre_rnb")`) tags make it less likely, because these genres are crowded with songs competing for the top spots each year.
+* **Acousticness is the one audio feature that clearly helps** (p = `r pv("acousticness")`): more acoustic songs are more likely to be hits.
+* **Major-key songs look slightly less likely to be hits** (p = `r pv("mode")`), but this is the weakest of the clear effects and may not hold for new songs.
+* **Everything else, including danceability, energy, tempo and explicit lyrics, has no clear effect** (all p > 0.05) once genre is accounted for.
+
+**How well it works.** A song is called a hit when its predicted chance is at least `r lr_cutoff`. On the test songs:
+
+```{r lr-cm, results='asis'}
+cm_explain(cm_lr)
 ```
 
 ### Save to RDS

@@ -130,6 +130,27 @@ knitr::kable(round(same_songs, 4),
              caption = "Every model on the stacked model's held-out test songs, best kappa first")
 ```
 
+### Interpreting the final model
+```{r stack-interpret}
+s <- interp_stats(cm_stack_1)
+used <- C5imp(stack_cost)
+used_models <- model_names[rownames(used)[used$Overall > 0]]
+unused_models <- setdiff(model_names, used_models)
+best_single <- rownames(same_songs)[rownames(same_songs) != "Stacked Model"][1]
+```
+
+**What the model does.** The stacked tree only ever looks at **`r paste(used_models, collapse = ", ")`**. It ignores `r paste(unused_models, collapse = ", ")` entirely. Its rule is short: if logistic regression gives a song a high enough probability, call it a hit; otherwise check KNN, and occasionally SVM, before deciding. It counts a missed hit as `r stage1$fn_cost` times worse than a false alarm, the cost that gave the best cross-validated Kappa.
+
+**What it tells us.** Stacking pays off when the models make *different* mistakes, so that one can cover for another. Here the models' probabilities are fairly strongly correlated (see the correlation table at the top of this section). They mostly pick out the same songs, because they all rely on the same weak genre and acousticness signals. The stacked tree also learns from only `r nrow(stack_train)` songs, half of the test set, which is not much data to learn when to trust which model.
+
+**How well it works.** On the `r sum(cm_stack_1$table)` held-out test songs:
+
+```{r stack-cm, results='asis'}
+cm_explain(cm_stack_1)
+```
+
+Its Kappa is **below the `r best_single`** on the same songs (table above), so a single well-tuned model is the better choice here.
+
 ### Final Model
 ```{r}
 cm_stacked <- cm_stack_1

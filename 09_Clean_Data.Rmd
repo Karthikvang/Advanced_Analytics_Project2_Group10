@@ -28,10 +28,14 @@ summary(songs)
 ```{r}
 # 1. Popularity 0 marks a duplicate Spotify entry (the same song re-listed on
 #    another album), not an unpopular song, so drop those rows.
+n_raw <- nrow(songs)
 songs <- songs[songs$popularity > 0, ]
+n_pop0 <- n_raw - nrow(songs)
 
 # 2. Some songs appear twice; keep the first copy of each artist + song.
+n_before_dup <- nrow(songs)
 songs <- songs[!duplicated(songs[, c("artist", "song")]), ]
+n_dup <- n_before_dup - nrow(songs)
 
 # 3. Convert columns to numbers the models can use
 songs$explicit     <- as.integer(songs$explicit == "True")
@@ -58,10 +62,55 @@ songs$genre  <- NULL
 nrow(songs)
 ```
 
+**What we cleaned and why** (starting from `r format(n_raw, big.mark = ",")` songs):
+
+* Removed `r n_pop0` songs with popularity 0. These are duplicate Spotify listings of the same song, not unpopular songs.
+* Removed `r n_dup` repeated artist + song pairs, keeping the first copy.
+* Turned the genre text into 0/1 tag columns and dropped artist and song title, which identify a song but cannot predict anything about a new one.
+* Below, we drop 1998 and 2020 (too few songs to rank within the year) and remove popularity (it defines a hit) and release year (handled by the within-year hit definition) from the predictors.
+
+### What each variable means
+The audio features are measured by Spotify from the recording itself. Most are scores from 0 to 1.
+
+```{r data-dictionary}
+dictionary <- data.frame(
+  Variable = c("danceability", "energy", "loudness", "speechiness", "acousticness",
+               "instrumentalness", "liveness", "valence", "tempo", "duration_sec",
+               "key", "mode", "explicit", "genre_*", "popularity"),
+  Meaning = c(
+    "How suitable the track is for dancing, from tempo, rhythm stability and beat strength (0-1)",
+    "Perceived intensity and activity: fast, loud and noisy tracks score high (0-1)",
+    "Average loudness of the track in decibels (closer to 0 = louder)",
+    "Share of spoken words: above ~0.33 is rap-like, above ~0.66 is mostly speech (0-1)",
+    "Confidence that the track is acoustic rather than electronic or amplified (0-1)",
+    "Likelihood the track has no vocals (0-1)",
+    "Likelihood the track was recorded live, in front of an audience (0-1)",
+    "Musical positivity: high = happy or cheerful, low = sad or angry (0-1)",
+    "Speed of the track in beats per minute",
+    "Length of the track in seconds",
+    "Musical key the track is in, 0 = C, 1 = C sharp, ... 11 = B",
+    "1 = major key, 0 = minor key",
+    "1 = explicit lyrics",
+    "1 = the song carries that genre tag (a song can have several)",
+    "Spotify popularity score (0-100) when the data was collected; used only to define a hit"),
+  check.names = FALSE)
+
+# Observed range of each variable in the cleaned data
+range_of <- function(v) {
+  cols <- if (v == "genre_*") grep("^genre_", names(songs), value = TRUE) else v
+  x <- unlist(songs[, cols])
+  paste0(signif(min(x), 3), " to ", signif(max(x), 3), " (median ", signif(median(x), 3), ")")
+}
+dictionary$`Range in our data` <- sapply(dictionary$Variable, range_of)
+knitr::kable(dictionary, caption = "Variables available for every song")
+```
+
 ### Define a hit
 ```{r}
-# A hit is a song in the top 15% of Spotify popularity among songs from the
-# SAME release year (every song in this data was already a chart hit).
+# A hit is a song at or above the 85th percentile of Spotify popularity among
+# songs from the SAME release year (every song in this data was already a
+# chart hit). Popularity is a whole number, so songs tied at the cutoff all
+# count as hits, which puts the share of hits at ~17% rather than 15%.
 # 1998 and 2020 hold only 1 and 3 songs: too few to rank a "top 15%" within
 # the year, so those partial years are dropped.
 year_counts <- table(songs$year)
@@ -73,24 +122,18 @@ year_cutoff    <- ave(songs$popularity, songs$year, FUN = function(p) quantile(p
 songs$hit <- factor(ifelse(songs$popularity >= year_cutoff, "1", "0"), levels = c("0", "1"))
 
 prop.table(table(songs$hit))
+
+# Why the share is above 15%: songs strictly above their year's cutoff vs.
+# songs tied exactly on it (all of which count as hits)
+c(above_cutoff = mean(songs$popularity > year_cutoff),
+  tied_at_cutoff = mean(songs$popularity == year_cutoff))
 ```
-A song is a hit when its popularity is in the top 15% of songs **released in the same year**. The popularity needed ranges from `r min(year_cutoff)` to `r max(year_cutoff)` depending on the year, and `r round(100 * mean(songs$hit == "1"), 1)`% of songs are hits. The graphs below show why.
+A song is a hit when its popularity reaches the 85th percentile of songs **released in the same year**. The popularity needed ranges from `r min(year_cutoff)` to `r max(year_cutoff)` depending on the year.
+
+That cutoff would make 15% of songs hits, but `r round(100 * mean(songs$hit == "1"), 1)`% are. The reason is ties. Popularity is a whole number, so several songs often share the exact score at the cutoff: `r round(100 * mean(songs$popularity > year_cutoff), 1)`% of songs are strictly above their year's cutoff, and another `r round(100 * mean(songs$popularity == year_cutoff), 1)`% sit exactly on it. Songs with identical popularity can't sensibly be split into "hit" and "not a hit", so all of them count as hits. The graphs below show why the cutoff is set within each year.
 Popularity is then removed from the predictors, because it *is* the answer.
 
-### Exploratory Data Analysis
-```{r}
-library(ggplot2)
-ggplot(songs, aes(x = popularity, fill = hit)) +
-  geom_histogram(binwidth = 2) +
-  labs(title = "Spotify Popularity (hits = top 15% of their release year)",
-       x = "Popularity", y = "Number of Songs", fill = "Hit")
-
-# Hit rate by genre tag
-genre_cols <- grep("^genre_", names(songs), value = TRUE)
-sapply(genre_cols, function(g) round(mean(songs$hit[songs[[g]] == 1] == "1"), 3))
-```
-
-### Why a hit is defined within each release year
+#### Why a hit is defined within each release year
 
 ```{r year-trend, fig.width=9, fig.height=4.5}
 # Per-year summary: how many songs, what share would be a hit under ONE
@@ -123,7 +166,7 @@ ggplot(songs, aes(x = factor(year), y = popularity)) +
   annotate("text", x = 1.5, y = overall_cutoff + 3, hjust = 0, colour = "firebrick", size = 3.2,
            label = paste0("one overall hit cutoff (", overall_cutoff, ")")) +
   labs(title = "2. Newer songs are more popular on Spotify today",
-       subtitle = "Boxes = popularity of each year's songs; green diamonds = each year's own top-15% cutoff",
+       subtitle = "Boxes = popularity of each year's songs; green diamonds = each year's own hit cutoff (85th percentile)",
        x = "Release year", y = "Spotify popularity") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
@@ -134,7 +177,7 @@ ggplot(songs, aes(x = factor(year), y = popularity)) +
 # 3. Share of each year's songs that count as hits under each definition
 rates <- rbind(
   data.frame(year = by_year$year, rate = by_year$overall_rate, definition = "One overall cutoff"),
-  data.frame(year = by_year$year, rate = by_year$within_rate,  definition = "Top 15% within each year (our definition)"))
+  data.frame(year = by_year$year, rate = by_year$within_rate,  definition = "Top ~17% within each year (our definition)"))
 ggplot(rates, aes(x = year, y = rate, colour = definition)) +
   geom_hline(yintercept = 0.15, linetype = "dotted") +
   geom_line(linewidth = 1) + geom_point(size = 2) +
@@ -148,7 +191,7 @@ ggplot(rates, aes(x = year, y = rate, colour = definition)) +
 round(tapply(songs$popularity >= overall_cutoff, songs$year >= 2012, mean), 3)
 ```
 
-**3. So a single cutoff mostly measures how recent a song is.** Under one overall cutoff, about 8% of songs from before 2012 are hits against about 27% of later songs (red). A decision tree trained on that label splits on year first. Year cannot help a label choose between *this* year's releases, which all share the same year. Ranking each song only against songs from its own year (green) makes every year about 15% hits, so the models must learn what makes a song stand out **among its peers**.
+**3. So a single cutoff mostly measures how recent a song is.** Under one overall cutoff, about 8% of songs from before 2012 are hits against about 27% of later songs (red). A decision tree trained on that label splits on year first. Year cannot help a label choose between *this* year's releases, which all share the same year. Ranking each song only against songs from its own year (green) makes every year about 15-20% hits (the dotted line marks 15%; ties at each year's cutoff add a few points), so the models must learn what makes a song stand out **among its peers**.
 
 ```{r year-features, fig.width=9, fig.height=4.5}
 # 4. Some song features also drift over time, so they can stand in for year
@@ -172,6 +215,125 @@ round(tapply(songs$duration_sec, songs$year, mean))
 ```
 
 **4. Dropping year alone is not enough.** Song traits shift with the era (shorter songs, more explicit lyrics, rock fading), so a model without year can still learn "sounds like a recent song" and pick up the same recency effect indirectly. Defining a hit within each year removes the effect at its source, in the label itself.
+
+### Exploratory Data Analysis
+```{r eda-popularity}
+library(ggplot2)
+hit_cols <- c("0" = "grey70", "1" = "#1DB954")
+ggplot(songs, aes(x = popularity, fill = hit)) +
+  geom_histogram(binwidth = 2) +
+  scale_fill_manual(values = hit_cols, labels = c("Not a hit", "Hit")) +
+  labs(title = "Spotify Popularity (hits = top ~17% of their release year)",
+       x = "Popularity", y = "Number of Songs", fill = NULL)
+```
+
+#### Which kinds of songs are hits?
+```{r eda-traits, fig.width=9, fig.height=4.5}
+base_rate <- mean(songs$hit == "1")
+trait_cols <- c("Rock / metal" = "genre_rock", "Hip hop" = "genre_hiphop", "Pop" = "genre_pop",
+                "Dance / electronic" = "genre_dance", "R&B" = "genre_rnb", "Other genre" = "genre_other",
+                "Explicit lyrics" = "explicit", "Major key" = "mode")
+traits <- data.frame(
+  trait = names(trait_cols),
+  songs = sapply(trait_cols, function(v) sum(songs[[v]] == 1)),
+  rate  = sapply(trait_cols, function(v) mean(songs$hit[songs[[v]] == 1] == "1")))
+traits$trait <- factor(traits$trait, levels = traits$trait[order(traits$rate)])
+
+ggplot(traits, aes(x = rate, y = trait)) +
+  geom_col(fill = ifelse(traits$rate > base_rate, "#1DB954", "grey70")) +
+  geom_vline(xintercept = base_rate, linetype = "dashed") +
+  geom_text(aes(label = paste0(round(100 * rate), "%  (", songs, " songs)")), hjust = -0.1, size = 3.2) +
+  annotate("text", x = base_rate, y = 0.5, label = "all songs", hjust = -0.1, vjust = 0, size = 3) +
+  scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0, 0.35))) +
+  labs(title = "Hit rate by genre tag and song trait",
+       subtitle = "Share of songs with each trait that are hits; dashed line = hit rate of all songs",
+       x = "Share of songs that are hits", y = NULL)
+```
+
+Genre matters most. **`r round(100 * traits["Rock / metal", "rate"])`%** of rock / metal songs are hits, nearly twice the `r round(100 * base_rate)`% rate of all songs, likely because the rock songs that made the charts are lasting classics that are still streamed today. R&B, dance and pop songs are hits *less* often than average. Pop is the tag on `r round(100 * mean(songs$genre_pop))`% of all songs, so most of the competition for the top spots each year is between pop songs. Explicit lyrics and major or minor key make only a small difference.
+
+#### Do hits sound different?
+```{r eda-features, fig.width=10, fig.height=7}
+audio_vars <- c("danceability", "energy", "loudness", "speechiness", "acousticness",
+                "instrumentalness", "liveness", "valence", "tempo", "duration_sec")
+# instrumentalness is ~0 for almost every song (nearly all hits have vocals),
+# so its density is a single spike and it is left out of this chart
+dens_vars <- setdiff(audio_vars, "instrumentalness")
+audio_long <- data.frame(
+  feature = rep(dens_vars, each = nrow(songs)),
+  value   = unlist(songs[, dens_vars], use.names = FALSE),
+  hit     = rep(songs$hit, times = length(dens_vars)))
+
+ggplot(audio_long, aes(x = value, fill = hit)) +
+  geom_density(alpha = 0.5, colour = NA) +
+  facet_wrap(~ feature, scales = "free", ncol = 3) +
+  scale_fill_manual(values = hit_cols, labels = c("Not a hit", "Hit")) +
+  labs(title = "Audio features of hits vs. non-hits",
+       subtitle = "The two curves overlap almost completely for every feature",
+       x = NULL, y = "Density", fill = NULL) +
+  theme(legend.position = "bottom", axis.text.y = element_blank())
+```
+
+```{r eda-separation, fig.width=9, fig.height=5.5}
+# How far apart hits and non-hits are on each predictor, in standard deviations
+# (difference in means / overall SD), and whether that gap is statistically
+# significant (Wilcoxon test for numeric features, chi-squared for 0/1 flags)
+pred_vars <- setdiff(names(songs), c("hit", "year", "popularity"))
+is_hit <- songs$hit == "1"
+separation <- data.frame(
+  feature = pred_vars,
+  gap = sapply(pred_vars, function(v) (mean(songs[[v]][is_hit]) - mean(songs[[v]][!is_hit])) / sd(songs[[v]])),
+  p   = sapply(pred_vars, function(v) {
+    x <- songs[[v]]
+    if (length(unique(x)) <= 2) chisq.test(table(x, is_hit))$p.value else wilcox.test(x ~ is_hit)$p.value
+  }))
+separation$significant <- ifelse(separation$p < 0.05, "Significant (p < 0.05)", "Not significant")
+separation$feature <- factor(separation$feature, levels = separation$feature[order(separation$gap)])
+
+ggplot(separation, aes(x = gap, y = feature, fill = significant)) +
+  geom_col() +
+  geom_vline(xintercept = 0) +
+  scale_fill_manual(values = c("Significant (p < 0.05)" = "#1DB954", "Not significant" = "grey75")) +
+  labs(title = "Which predictors separate hits from non-hits?",
+       subtitle = "Right = higher for hits, left = lower for hits, in standard deviations",
+       x = "Gap between hits and non-hits (standard deviations)", y = NULL, fill = NULL) +
+  theme(legend.position = "bottom")
+
+sig_feats <- as.character(separation$feature[separation$p < 0.05])
+```
+
+Only `r length(sig_feats)` of the `r length(pred_vars)` predictors differ significantly between hits and non-hits (`r paste(sig_feats, collapse = ", ")`), and even the largest gap is under half a standard deviation. The genre tags carry most of the signal. Among the audio features, hits are slightly more acoustic, but the density curves above overlap almost entirely. **Hits do not have one distinctive sound**, so no model built on these features alone should be expected to pick hits with high accuracy. The models in Section 3 have to combine many weak signals.
+
+#### How the predictors relate to each other
+```{r eda-correlation, fig.width=9, fig.height=8}
+cor_vars <- c(audio_vars, "key", "mode", "explicit", grep("^genre_", names(songs), value = TRUE))
+cor_data <- cbind(songs[, cor_vars], hit = as.numeric(songs$hit == "1"))
+cor_mat  <- cor(cor_data)
+cor_long <- data.frame(
+  x = factor(rep(colnames(cor_mat), each = nrow(cor_mat)), levels = colnames(cor_mat)),
+  y = factor(rep(rownames(cor_mat), times = ncol(cor_mat)), levels = rev(rownames(cor_mat))),
+  r = as.vector(cor_mat))
+
+ggplot(cor_long, aes(x = x, y = y, fill = r)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = ifelse(abs(r) >= 0.2 & r < 1, sprintf("%.2f", r), "")), size = 2.8) +
+  scale_fill_gradient2(low = "#d7301f", mid = "white", high = "#2b8cbe", limits = c(-1, 1)) +
+  coord_fixed() +
+  labs(title = "Correlation between predictors (and with hit)",
+       subtitle = "Blue = move together, red = move in opposite directions; |r| >= 0.2 labelled",
+       x = NULL, y = NULL, fill = "r") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank())
+
+# Strongest pairs of predictors
+pairs <- which(upper.tri(cor_mat[cor_vars, cor_vars]) & abs(cor_mat[cor_vars, cor_vars]) >= 0.3, arr.ind = TRUE)
+strong <- data.frame(pair = paste(cor_vars[pairs[, 1]], "&", cor_vars[pairs[, 2]]),
+                     r = round(cor_mat[cor_vars, cor_vars][pairs], 2))
+knitr::kable(strong[order(-abs(strong$r)), ], row.names = FALSE,
+             caption = "Pairs of predictors with |correlation| of 0.3 or more")
+```
+
+The predictors form a few natural groups. **Energy and loudness** rise together, and both fall as **acousticness** rises: that is the "big produced sound vs. stripped-back" axis. **Explicit lyrics, speechiness and the hip hop tag** move together: that is the rap axis. **Danceability and valence** (happy-sounding songs) go together. No pair is so strongly correlated that a predictor must be dropped, but these overlaps mean a model's importance can be split between related predictors. The bottom row shows that every predictor's correlation with **hit** is weak, which matches the charts above.
 
 ### Final data set
 ```{r}
@@ -198,6 +360,8 @@ song_test <- dummies[-train_rows, ]
 mean(song_train$hit == "1")
 mean(song_test$hit == "1")
 ```
+
+A random 50/50 split with `set.seed(12345)` for reproducibility: `r nrow(song_train)` training and `r nrow(song_test)` test songs, each about `r round(100 * mean(song_train$hit == "1"))`% hits.
 
 ### Min-max normalize train and test data
 ```{r}

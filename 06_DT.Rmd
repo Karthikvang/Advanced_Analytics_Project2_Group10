@@ -155,6 +155,36 @@ attr(song_dt_predict, "cutoff") <- stage3$cutoff   # kept for the stacked model 
 cm_dt <- cm_dt_3
 ```
 
+### Interpreting the final model
+```{r dt-interpret}
+s <- interp_stats(cm_dt)
+dt_kappas <- sapply(list(cm_dt_0, cm_dt_3), function(cm) round(unname(cm$overall["Kappa"]), 3))
+# hit rates on the training songs along the pruned tree's first splits
+tr <- song_train
+rate <- function(rows) pct(mean(tr$hit[rows] == "1"))
+n_of <- function(rows) sum(rows)
+rock     <- tr$genre_rock == 1
+rnb      <- !rock & tr$genre_rnb == 1
+pop_only <- !rock & tr$genre_rnb == 0 & tr$genre_pop == 1 & tr$genre_hiphop == 0 & tr$mode == 1
+```
+
+**What the model does.** The single pruned tree (Stage 2, plotted above) is easy to read. Its **first split is on the rock / metal tag**, the strongest signal in the data:
+
+* **Rock / metal songs** (`r n_of(rock)` training songs): `r rate(rock)` are hits. The tree then digs into small groups of them using key, duration and instrumentalness.
+* **R&B songs that are not rock** (`r n_of(rnb)` songs): only `r rate(rnb)` are hits, so the tree labels them all "not a hit".
+* **Major-key pop songs that are not rock, R&B or hip hop** (`r n_of(pop_only)` songs): `r rate(pop_only)` are hits, also labelled "not a hit".
+* Below these first splits, the tree breaks the remaining songs into ever smaller groups of just 2 to 10 songs. Those splits are mostly noise.
+
+The final model is not this single tree but **`r stage3$trials` boosted trees** voting together. Boosting chose this on cross-validated Kappa, but on the test songs Kappa fell from `r dt_kappas[1]` (baseline) to `r dt_kappas[2]` (final). Each extra tree concentrates on the training songs the earlier trees got wrong. When the data is mostly noise, those songs are hard because they are random, not because they hold a pattern, so the boosted trees learn the noise. It is the clearest case in this report of a model that looked better in training than it does on new songs.
+
+**What it tells us.** The tree confirms the genre story from the logistic regression: rock songs are where the hits are; R&B and plain pop songs rarely make the top tier. Past that, there is little structure left to find.
+
+**How well it works.** On the test songs:
+
+```{r dt-cm, results='asis'}
+cm_explain(cm_dt)
+```
+
 ### Save to RDS
 ```{r}
 saveRDS(song_dt_predict, rds_path("dt_predict"))

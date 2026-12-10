@@ -151,6 +151,24 @@ attr(song_svm_predict, "cutoff") <- stage4$cutoff   # kept for the stacked model
 cm_svm <- cm_svm_4
 ```
 
+### Interpreting the final model
+```{r svm-interpret}
+s <- interp_stats(cm_svm)
+svm_kappas <- sapply(list(cm_svm_1, cm_svm_2, cm_svm_3, cm_svm_4), function(cm) round(unname(cm$overall["Kappa"]), 3))
+```
+
+**What the model does.** The final SVM uses `r if (svm_kernel == "rbfdot") "an **RBF kernel**, which draws a curved boundary around pockets of hit-like songs," else "a **linear kernel**, a straight-line boundary,"` `r if (use_log) "with the four skewed features log-transformed," else "on the untransformed features,"` a penalty of **C = `r stage4$C`**, and a cutoff of `r stage4$cutoff`.
+
+**What it tells us.** The SVM is the weakest of the main models here. Every setting it tried scored a cross-validated Kappa of only about `r round(stage4$cv_kappa, 2)` on the training songs, and the stages improved on each other by tiny amounts. On the test songs, Kappa moved from `r paste(svm_kappas, collapse = " to ")` across Stages 1-4, so the later "improvements" did not carry over to new songs. When the signal is this weak, an SVM struggles to find a boundary between hits and non-hits, because they overlap almost completely in feature space (Section 2). The low cutoff also means it flags many songs.
+
+**How well it works.** On the test songs:
+
+```{r svm-cm, results='asis'}
+cm_explain(cm_svm)
+```
+
+It finds hits by casting a wide net (`r s$flagged` songs flagged), which is expensive for a label paying to promote every flagged song.
+
 ### Save to RDS
 ```{r}
 saveRDS(song_svm_predict, rds_path("svm_predict"))

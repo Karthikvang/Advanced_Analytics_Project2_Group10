@@ -10,10 +10,10 @@ output:
 
 ### Assumptions and formula
 ```{r fin-setup}
-source("helpers.R")   # rds_path(): files in rds/
-# Inputs from the presentation. Change these two numbers and everything below updates.
-cost_per_song  <- 25000      # cost to push (promote) one song
-revenue_per_hit <- 3000000   # revenue earned by one hit
+source("helpers.R")   # rds_path(), plus the two inputs below
+# Inputs from the presentation, set in helpers.R so the report's introduction
+# uses the same numbers. Change them there and everything below updates.
+c(cost_per_song = cost_per_song, revenue_per_hit = revenue_per_hit)
 
 usd  <- function(x) paste0(ifelse(x < 0, "-", ""), "$", formatC(abs(x), format = "f", digits = 0, big.mark = ","))
 usdm <- function(x) paste0(ifelse(x < 0, "-", ""), "$", formatC(abs(x) / 1e6, format = "f", digits = 1), "M")
@@ -23,6 +23,11 @@ profit_of <- function(hits_caught, songs_funded) hits_caught * revenue_per_hit -
 ```
 
 Profit = (hits caught × `r usd(revenue_per_hit)`) − (songs funded × `r usd(cost_per_song)`).
+
+**Where the assumptions come from:**
+
+* **`r usd(cost_per_song)` push cost per song.** A professional agency's integrated 90-day release campaign (PR, streaming, social and advertising) typically costs about $24,000, which we round to `r usd(cost_per_song)` ([MusicPromoToday, 2026](https://musicpromotoday.com/how-much-does-it-cost-to-promote-a-song/)). Ad spend and creator fees come on top, so this is a conservative cost.
+* **`r usd(revenue_per_hit)` revenue per hit.** A #1 hit's streaming, radio, sync and sales royalties total **$1 million or more** before splits ([Tony Oso, 2025](https://tonyosomusic.com/thoughts-tidbits-and-tips/blog/7533184/how-much-does-a-songwriter-make-for-a-1-hit)). We assume `r usd(revenue_per_hit)`, within a $1-5 million range for a top hit's total earnings, since a label also earns from the recording and not just the songwriting.
 
 * **Without the model:** the label funds songs blindly (every song, or a random pick), so the share of funded songs that are hits equals the **base rate**.
 * **With the model:** the label funds only the songs the model predicts to be hits, so the share of funded songs that are hits equals the model's **precision** (hits caught ÷ songs funded).
@@ -82,15 +87,18 @@ y_prec  <- 100 * head_m$Precision
 z_extra <- head_m$Extra_profit_100
 ```
 
-Using the best model by Kappa (**`r head_m$Model`**):
+Using the best model by Kappa (**`r head_m$Model`**), for 100 songs funded:
 
-| Statistic | Value |
-|---|---|
-| base rate (no model) | **`r round(x_base, 1)`%** |
-| precision (with model) | **`r round(y_prec, 1)`%** |
-| extra profit per 100 songs funded | **`r usdm(z_extra)`** |
+| | Without model (random picks) | With model (flagged songs) |
+|---|---|---|
+| Songs funded | 100 | 100 |
+| Cost | `r usdm(100 * cost_per_song)` | `r usdm(100 * cost_per_song)` |
+| Hit rate | `r round(x_base, 1)`% | `r round(y_prec, 1)`% |
+| Hits | `r round(x_base)` | `r round(y_prec)` |
+| Revenue | `r usdm(x_base * revenue_per_hit)` | `r usdm(y_prec * revenue_per_hit)` |
+| **Profit** | **`r usdm(x_base * revenue_per_hit - 100 * cost_per_song)`** | **`r usdm(y_prec * revenue_per_hit - 100 * cost_per_song)`** |
 
-Funding 100 songs blindly yields about `r round(x_base)` hits (`r usdm(x_base * revenue_per_hit)` revenue). Funding 100 songs the model flags yields about `r round(y_prec)` hits (`r usdm(y_prec * revenue_per_hit)`). Both cost `r usdm(100 * cost_per_song)`, so the difference is `r usdm(z_extra)` of extra profit per 100 songs funded.
+The cost is the same either way, so the model adds **`r usdm(z_extra)`** of profit per 100 songs funded, purely by picking more hits.
 
 ```{r fin-chart, fig.height = 4}
 op <- par(mar = c(4, 11, 3, 1))
@@ -125,10 +133,3 @@ head_all <- fin[fin$Model == head_m$Model, ]
 The per-100 comparison above holds the number of funded songs fixed, which is the right comparison when the label's budget caps how many songs it can push. If the label could instead push **every** song, the picture is different: a hit earns `r round(revenue_per_hit / cost_per_song)` times what a push costs, so each missed hit is expensive. For the `r head_all$Model`, funding all `r head_all$Songs` test songs would earn about `r usdm(head_all$Profit_fund_all)`, against `r usdm(head_all$Profit_model)` when funding only the `r head_all$Funded` songs it flags, because it misses `r head_all$Missed` hits.
 
 The model beats "fund everything" only when a push costs more than roughly **`r usd(round(head_all$Breakeven_cost, -3))`** per song (about `r round(head_all$Breakeven_cost / cost_per_song)` times the assumed `r usd(cost_per_song)`), or when the label cannot afford to push every song. The case for the model is therefore **budget-limited** decisions and **costlier campaigns**, not a catalog where pushing every song is cheap.
-
-### Assumptions to keep in mind
-
-* The `r usd(cost_per_song)` push cost and `r usd(revenue_per_hit)` hit revenue come from the presentation and are applied the same to every song.
-* A "hit" here is a top-15% popularity song, and every hit is assumed to earn the full `r usd(revenue_per_hit)`; the model predicts hits, it does not cause them.
-* Profits are not discounted, and the push cost is assumed to be the only cost.
-* Results are measured on the test songs only; real-world precision will vary, as the 95% ranges show.

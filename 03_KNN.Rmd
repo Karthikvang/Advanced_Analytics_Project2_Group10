@@ -68,7 +68,7 @@ knn_base_prob <- knn_test_prob(base_k)
 cm_knn_0 <- cm_of(knn_base_prob, knn_test_labels)
 cm_knn_0
 ```
-With only ~15% hits, hits are almost never the majority of `r base_k`
+With only ~17% hits, hits are almost never the majority of `r base_k`
 neighbors, so the baseline catches very few hits.
 
 ### Stage 1: Tune the cutoff
@@ -124,6 +124,24 @@ names(song_knn_predict) <- rownames(song_test)
 attr(song_knn_predict, "cutoff") <- best$cutoff   # kept for the stacked model comparison
 cm_knn <- cm_knn_2
 ```
+
+### Interpreting the final model
+```{r knn-interpret}
+s <- interp_stats(cm_knn)
+votes_needed <- ceiling(best$cutoff * best$k - 1e-9)   # hit neighbors needed to call a hit
+```
+
+**What the model does.** KNN has no equation to read. For each new song it finds the **`r best$k` most similar training songs** (on every audio feature, the explicit flag and the genre tags, all scaled 0-1) and looks at how many of them were hits. The final model calls a song a hit when at least **`r votes_needed` of its `r best$k` neighbours** were hits (cutoff `r best$cutoff`).
+
+**What it tells us.** That rule is much looser than a majority vote. The baseline needed a majority of hit neighbours and caught almost no hits, because hits are spread thinly among songs that sound alike. A song can sit in a "hit neighbourhood" with only about a third of its neighbours being hits. In other words, songs that resemble past big hits are only modestly more likely to become one.
+
+**How well it works.** On the test songs:
+
+```{r knn-cm, results='asis'}
+cm_explain(cm_knn)
+```
+
+Stage 1 did slightly better on the test songs, but K was chosen on cross-validated Kappa, and a gap this small is within test-set noise.
 
 ### Save to RDS
 ```{r}

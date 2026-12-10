@@ -53,3 +53,25 @@ round(kmeans_model$centers, 3)
 # share of hits in each cluster
 round(tapply(song$hit == "1", kmeans_model$cluster, mean), 3)
 ```
+
+### Interpreting the clusters
+```{r kmeans-interpret}
+# Name each cluster from its most distinctive audio trait
+ctr <- as.data.frame(kmeans_model$centers)
+cl_name <- character(nrow(ctr))
+cl_name[which.max(ctr$acousticness)] <- "Acoustic and mellow"
+cl_name[which.max(ctr$speechiness)]  <- "Rap / spoken-word"
+rest <- which(cl_name == "")
+cl_name[rest[which.max(ctr$valence[rest])]] <- "Upbeat and danceable"
+cl_name[cl_name == ""] <- "Energetic and dark"
+cl_rate <- tapply(song$hit == "1", kmeans_model$cluster, mean)
+
+knitr::kable(data.frame(
+  Cluster = cl_name, Songs = kmeans_model$size,
+  Danceability = round(ctr$danceability, 2), Energy = round(ctr$energy, 2),
+  Speechiness = round(ctr$speechiness, 2), Acousticness = round(ctr$acousticness, 2),
+  Valence = round(ctr$valence, 2), `Hit rate` = pct(cl_rate), check.names = FALSE),
+  caption = "The four audio profiles (feature averages on a 0-1 scale) and how often each produces a hit")
+```
+
+K-means sorts the songs into four sounds without being told which songs are hits: **`r paste(cl_name, collapse = ", ")`**. The **`r cl_name[which.max(cl_rate)]`** cluster has the highest hit rate (`r pct(max(cl_rate))`, against `r pct(mean(song$hit == "1"))` overall) and the **`r cl_name[which.min(cl_rate)]`** cluster the lowest (`r pct(min(cl_rate))`). This fits the rest of the report: acoustic songs are a little more likely to become the biggest hits. But the gaps between clusters are only a few percentage points. Knowing which "type" of song a track is says something about its chances, but not much, so the prediction models below need more than broad sound profiles.

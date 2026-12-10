@@ -11,15 +11,6 @@ output:
     code_folding: hide
 ---
 
-<!--
-HOW THIS FILE WORKS (DRAFT)
-Knit THIS file to produce the full group report as one HTML.
-It writes the intro and conclusion itself, and knits each numbered model file
-into the middle (09_Clean_Data first, because it creates the rds/ files the
-models read). Every model file can still be knit on its own.
-
-Lines marked TODO are for the group to fill in or confirm.
--->
 
 ```{r report-setup, include=FALSE}
 knitr::opts_chunk$set(message = FALSE, warning = FALSE)
@@ -34,13 +25,21 @@ source("helpers.R")
 # Each file has its own YAML header (so it can be knit alone); we strip that
 # header off so this report keeps a single title and table of contents.
 # A file that is missing or still empty shows a short placeholder instead.
-knit_module <- function(file) {
+# demote = TRUE pushes the file's headings down one level (### -> ####) so
+# they stay out of the sidebar, which then lists only the section names.
+knit_module <- function(file, demote = FALSE) {
   placeholder <- "*This section is still in progress and will be added when the model is finished.*"
   if (!file.exists(file)) { cat(placeholder); return(invisible()) }
   lines    <- readLines(file, warn = FALSE)
   yaml_end <- which(trimws(lines) == "---")[2]          # line where the YAML header ends
   body     <- if (is.na(yaml_end)) lines else lines[-(1:yaml_end)]
   if (!any(nzchar(trimws(body)))) { cat(placeholder); return(invisible()) }
+  if (demote) {
+    # only touch markdown headings, never "#" comments inside code chunks
+    in_chunk <- cumsum(grepl("^\\s*```", body)) %% 2 == 1
+    heading  <- !in_chunk & grepl("^#+ ", body)
+    body[heading] <- paste0("#", body[heading])
+  }
   out <- knitr::knit_child(text = body, envir = globalenv(), quiet = TRUE)
   cat(out, sep = "\n")
 }
@@ -52,15 +51,59 @@ knit_module <- function(file) {
 ```{r intro-data}
 raw <- read.csv("songs_normalize.csv", stringsAsFactors = FALSE)
 clean <- readRDS("rds/songs.rds")     # created by 09_Clean_Data.Rmd (used only for the intro's overview numbers)
+n_train <- nrow(readRDS("rds/song_train.rds"))
+n_test  <- nrow(readRDS("rds/song_test.rds"))
+n_pred  <- ncol(clean) - 2            # every column except year and hit
+
+# Headline results for the key findings below, read from the confusion
+# matrices each model section saves (best model = highest test Kappa, the same
+# rule Sections 4 and 5 use)
+intro_files <- c("Logistic Regression" = "cm_lr", "KNN" = "cm_knn", "ANN" = "cm_ann", "SVM" = "cm_svm",
+                 "Decision Tree" = "cm_dt", "Random Forest" = "cm_rf", "Stacked Model" = "cm_stacked")
+intro_cms <- lapply(intro_files, function(f) if (file.exists(rds_path(f))) readRDS(rds_path(f)))
+intro_cms <- intro_cms[!sapply(intro_cms, is.null)]
+intro_kappa <- sapply(intro_cms, function(cm) unname(cm$overall["Kappa"]))
+best_name <- names(which.max(intro_kappa))
+best_cm   <- intro_cms[[best_name]]$table          # rows = predicted, columns = actual
+best_sens <- best_cm["1", "1"] / sum(best_cm[, "1"])
+best_prec <- best_cm["1", "1"] / sum(best_cm["1", ])
+best_base <- sum(best_cm[, "1"]) / sum(best_cm)
+extra_hits_100 <- 100 * (best_prec - best_base)
 ```
 
 ## The situation
 
-A record label releases far more songs than it can afford to promote. Marketing budget, playlist pitching and social-media pushes have to be rationed. Our data has `r format(nrow(raw), big.mark = ",")` Spotify top hits from 1999 to 2020, with each song's audio features (danceability, energy, loudness, tempo...), year, explicit flag, genre tags and its Spotify popularity score. Even among chart hits, only a few songs stay hugely popular for years. We call a song a **hit** when it is in the **top 15% of popularity among songs released in the same year**. The question for this analysis is:
+A record label releases far more songs than it can afford to promote. Marketing budget, playlist pitching and social-media pushes have to be rationed, so the label has to decide which songs to back before it knows how they will do. Even among songs that make the charts, only a few stay hugely popular for years. The question for this analysis is:
 
 > **Can we predict, from a song's sound and genre, which songs will become the biggest hits?**
 
-> **A hit is a song in the top 15% of popularity among songs released in the same year**, and release year is left out of the models. With one overall cutoff, newer songs are far more often "hits" because Spotify popularity rewards recent streaming (Section 2 shows this). Ranking each song against its own year removes that effect, so the models must find what makes a song stand out among its peers, which is the choice a label actually faces with new releases.
+As explained in our data exploration (Section 2), we define a hit as a song in roughly the top `r round(100 * mean(clean$hit == "1"))`% of Spotify popularity among songs released in the same year.
+
+## The data
+
+We use the **"Top Hits Spotify from 2000-2019"** dataset published on Kaggle. It lists roughly the 100 most popular songs of each year from 2000 to 2019 (plus a handful dated 1998, 1999 and 2020), `r format(nrow(raw), big.mark = ",")` songs in all. The song information was pulled from **Spotify's Web API**, the service Spotify offers developers for looking up tracks:
+
+* **Audio features.** Spotify analyses each recording and scores it on danceability, energy, loudness, speechiness, acousticness, instrumentalness, liveness, valence (musical positivity), tempo, key and mode. Section 2 explains what each one means.
+* **Track details.** Duration, release year, whether the lyrics are explicit, and the artist's genre tags (e.g. "pop, hip hop").
+* **Popularity.** Spotify's own 0-100 score. Spotify calculates it mainly from how many times a track has been played and **how recent those plays are**, and it is a snapshot from when the data was collected (the file dates from 2022). That is why newer songs score higher, and why we define a hit within each release year.
+
+```{r intro-glance}
+knitr::kable(data.frame(
+  Item = c("Songs in the raw file", "Songs after cleaning", "Release years used",
+           "Songs that are hits", "Training / test songs", "Predictors per song",
+           "Songs tagged pop / hip hop / R&B / rock"),
+  Value = c(format(nrow(raw), big.mark = ","),
+            format(nrow(clean), big.mark = ","),
+            paste(min(clean$year), "to", max(clean$year)),
+            paste0(sum(clean$hit == "1"), " (", round(100 * mean(clean$hit == "1")), "%)"),
+            paste(n_train, "/", n_test),
+            paste(n_pred, "(audio features, duration, explicit flag, genre tags)"),
+            paste0(round(100 * mean(clean$genre_pop)), "% / ", round(100 * mean(clean$genre_hiphop)), "% / ",
+                   round(100 * mean(clean$genre_rnb)), "% / ", round(100 * mean(clean$genre_rock)), "%"))),
+  col.names = c("", ""), caption = "The data at a glance")
+```
+
+**Why this is a hard problem.** Every song here was already one of the most popular songs of its year. The models are not separating hits from flops; they are separating the *biggest* hits from other hits, songs that already sound similar. That is the more useful question for a label choosing between strong releases, but it means no model should be expected to be highly accurate.
 
 ## Who this is for
 
@@ -73,9 +116,19 @@ Only `r round(100 * mean(clean$hit == "1"))`% of songs are hits. A "model" that 
 * **False negative (missed hit):** the model says "not a hit", but the song became a hit. The label did not back it.
 * **False positive (false alarm):** the model says "hit", but the song did not become one. The label spent budget on it.
 
+A missed hit costs far more (about `r paste0("$", revenue_per_hit / 1e6, "M")` of lost revenue) than a false alarm (a `r paste0("$", formatC(cost_per_song, big.mark = ",", format = "d"))` push), so every model accepts extra false alarms to catch more hits.
+
 ## Approach
 
 All models use the same 50/50 split into training and test songs. We start with K-means clustering to understand the types of songs in the data. We then build six individual models: logistic regression, KNN, an artificial neural network (ANN), a support vector machine (SVM), a decision tree and a random forest. Each model is improved **in stages**: a baseline, then one change at a time. Every change is chosen on cross-validated Kappa on the training songs only, so the test songs stay an honest check. The models' predicted probabilities then become the only inputs to a second-level decision tree: a **stacked model**, or "model of models". The final sections compare all the models.
+
+## Key findings
+
+* **Genre matters more than sound.** Rock / metal songs are hits nearly twice as often as average, while pop and R&B songs are hits less often. Acousticness is the only audio feature with a clear effect (more acoustic songs do slightly better). Danceability, energy, tempo and the other audio features barely separate the biggest hits from the rest.
+* **The best model is the `r best_name`**, with a Kappa of `r round(max(intro_kappa), 2)`. It catches `r round(100 * best_sens)`% of the hits among the test songs. Its predictions are clearly better than chance but far from perfect, as expected when every song is already a chart hit.
+* **The models still have business value.** If the label can fund only 100 songs, picking them with the `r best_name` yields about `r round(extra_hits_100)` more hits than picking blindly (`r round(100 * best_prec)`% of funded songs are hits instead of `r round(100 * best_base)`%). At an assumed `r paste0("$", revenue_per_hit / 1e6, "M")` per hit, that is roughly `r paste0("$", round(extra_hits_100 * revenue_per_hit / 1e6, 1), "M")` of extra profit per 100 songs funded.
+* **The value depends on the budget.** If pushing a song is cheap enough to back every release, funding everything beats the model, because each missed hit is so valuable. The model pays off when the budget limits how many songs can be pushed (Section 5).
+
 
 # 2. Data Cleaning and Preparation
 
@@ -83,67 +136,67 @@ All models use the same 50/50 split into training and test songs. We start with 
 knit_module("09_Clean_Data.Rmd")
 ```
 
-# 3. The Models {.tabset .tabset-pills}
+# 3. The Models
 
 **How every model is built**
 
 Each model follows the same step-by-step recipe, so the models can be compared fairly:
 
 1. **Stage 0: Baseline.** Fit the model with its default settings and call a song a hit when its predicted probability is at least 0.5.
-2. **Stage 1: Tune the cutoff.** Only ~15% of songs are hits, so models rarely give a song a 50%+ chance and the 0.5 cutoff misses most hits. We lower the cutoff to the value that gives the highest Kappa.
+2. **Stage 1: Tune the cutoff.** Only ~`r round(100 * mean(clean$hit == "1"))`% of songs are hits, so models rarely give a song a 50%+ chance and the 0.5 cutoff misses most hits. We lower the cutoff to the value that gives the highest Kappa.
 3. **Later stages: change one setting at a time.** Each stage adjusts a single setting of that model (e.g. K for KNN, the kernel for SVM, pruning for the decision tree) and re-tunes the cutoff, so we can see what each change adds on its own.
 4. **Keep a change only if it helps.** Every choice is made on **cross-validated Kappa on the training songs**: the training data is split into folds, the model is trained on some folds and scored on the one it hasn't seen. (The random forest uses its built-in out-of-bag votes instead.) If a stage doesn't raise that Kappa, it is dropped.
-5. **Report on the test songs.** The test songs are never used to choose anything; they only show how each stage performs on new songs. Each tab ends with a table of every stage: the training Kappa it was chosen on, then its test-set results.
+5. **Report on the test songs.** The test songs are never used to choose anything; they only show how each stage performs on new songs. Each model ends with a table of every stage: the training Kappa it was chosen on, then its test-set results.
 6. **Save for stacking.** Each final model saves its predicted hit probability for every test song. The stacked model uses only those probabilities as its inputs.
 
-Click a tab to see each model, from its baseline through each improvement stage.
+Use the sidebar to jump to a model. Each one runs from its baseline through every improvement stage, then ends with an interpretation of the final model: what it learned and how well it works.
 
 ## K-means
 
 ```{r module-kmeans, results='asis', echo=FALSE}
-knit_module("02_KMEANS.Rmd")
+knit_module("02_KMEANS.Rmd", demote = TRUE)
 ```
 
 ## Logistic Regression
 
 ```{r module-lr, results='asis', echo=FALSE}
-knit_module("01_LR.Rmd")
+knit_module("01_LR.Rmd", demote = TRUE)
 ```
 
 ## KNN
 
 ```{r module-knn, results='asis', echo=FALSE}
-knit_module("03_KNN.Rmd")
+knit_module("03_KNN.Rmd", demote = TRUE)
 ```
 
 ## ANN
 
 ```{r module-ann, results='asis', echo=FALSE}
-knit_module("04_ANN.Rmd")
+knit_module("04_ANN.Rmd", demote = TRUE)
 ```
 
 ## SVM
 
 ```{r module-svm, results='asis', echo=FALSE}
-knit_module("05_SVM.Rmd")
+knit_module("05_SVM.Rmd", demote = TRUE)
 ```
 
 ## Decision Tree
 
 ```{r module-dt, results='asis', echo=FALSE}
-knit_module("06_DT.Rmd")
+knit_module("06_DT.Rmd", demote = TRUE)
 ```
 
 ## Random Forest
 
 ```{r module-rf, results='asis', echo=FALSE}
-knit_module("07_RF.Rmd")
+knit_module("07_RF.Rmd", demote = TRUE)
 ```
 
 ## Stacked Model
 
 ```{r module-stacked, results='asis', echo=FALSE}
-knit_module("08_STACKED.Rmd")
+knit_module("08_STACKED.Rmd", demote = TRUE)
 ```
 
 # 4. Comparing the Models
@@ -193,13 +246,10 @@ n_hits    <- sum(cms[[1]]$table[, "1"])              # hits among them
 missing   <- setdiff(models$Model, compare$Model)
 ```
 
-The best model so far is **`r best$Model`** with a Kappa of `r best$Kappa`. Of the `r format(n_hits, big.mark = ",")` hits among the `r format(n_test, big.mark = ",")` test songs, it catches `r format(best$Hits_caught, big.mark = ",")` (`r round(100 * best$Sensitivity)`%) and raises `r format(best$False_alarms, big.mark = ",")` false alarms.
-`r if (length(missing) > 0) paste0("*Not yet in this table: ", paste(missing, collapse = ", "), ".*")`
+The best model is **`r best$Model`** with a Kappa of `r best$Kappa`. Of the `r format(n_hits, big.mark = ",")` hits among the `r format(n_test, big.mark = ",")` test songs, it catches `r format(best$Hits_caught, big.mark = ",")` (`r round(100 * best$Sensitivity)`%) and raises `r format(best$False_alarms, big.mark = ",")` false alarms.
 
-*The individual models are scored on all test songs; the stacked model only on the half of the test songs it did not learn from. The Stacked Model tab compares every model on that same half.*
+*The individual models are scored on all test songs; the stacked model only on the half of the test songs it did not learn from. The Stacked Model section compares every model on that same half.*
 
-<!-- TODO (group): say whether the stacked model beats the best individual
-model, and why or why not. -->
 
 # 5. Financial Analysis
 
@@ -209,4 +259,18 @@ knit_module("10_FINANCIALS.Rmd")
 
 # 6. Conclusion
 
-*The conclusion and recommendations will be added once every model is finished.*
+**Findings.** Every model beats picking songs at random, but none is close to certain. The **`r best_name`** is best (Kappa `r round(max(intro_kappa), 2)`): it catches `r round(100 * best_sens)`% of test hits, and `r round(100 * best_prec)`% of the songs it flags become hits, against `r round(100 * best_base)`% overall. Logistic regression, the ANN and KNN are within test-set noise of it. Added complexity (boosting, stacking) looked better in cross-validation but did worse on new songs, a sign of overfitting. As the data exploration showed, **genre matters more than sound**: rock / metal songs are more likely to be top hits in this data (likely a sampling effect, see below), pop and R&B less likely, and acoustic songs do slightly better. Most audio features add little.
+
+**Risks and limitations.**
+
+* **The rock result is likely a sampling effect.** Only `r sum(clean$genre_rock)` songs (`r round(100 * mean(clean$genre_rock))`%) carry a rock tag, and the rock songs that made these charts tend to be lasting classics that are still streamed. It does not mean a new rock release is more likely to become a hit, so the label should not favour rock on this basis.
+* **The data covers only songs that were already top hits**, so the models separate big hits from other hits. They are untested on the much wider range of songs a label releases.
+* **Popularity is a single Spotify snapshot** that rewards recent streaming. The definition of a hit, and what predicts one, may shift over time.
+* **The models see only sound and genre**, not the artist's track record or marketing, so they miss much of what drives a hit. Even the best model misses more than half of the hits.
+* **The financial figures rest on assumed costs and revenue**, not the label's real numbers.
+
+**Recommendation.** The `r best_name` shows promise (about `r round(extra_hits_100)` extra hits per 100 songs funded in our test, roughly `r paste0("$", round(extra_hits_100 * revenue_per_hit / 1e6, 1), "M")` under our assumptions), but it is not ready to drive spending decisions. We recommend validating it in stages before relying on it:
+
+1. **Broader backtest.** Score the model on a wider set of past releases, including songs that never charted and years outside this data, to check that the results hold beyond these 1,801 songs.
+2. **Six-month shadow test.** Run the model alongside A&R's normal decisions without acting on it, and record which songs it flags and how they actually perform.
+3. **Weigh it in gradually.** If it keeps beating A&R's picks or random selection in the shadow test, start using it as one input in promotion decisions, with logistic regression to explain why each song was flagged, and keep monitoring and retraining it each year.

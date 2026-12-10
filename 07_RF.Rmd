@@ -145,6 +145,25 @@ attr(song_rf_predict, "cutoff") <- stage3$cutoff   # kept for the stacked model 
 cm_rf <- cm_rf_3
 ```
 
+### Interpreting the final model
+```{r rf-interpret}
+s <- interp_stats(cm_rf)
+gini <- importance(rf_tuned)[, "MeanDecreaseGini"]
+top_gini <- names(sort(gini, decreasing = TRUE))[1:3]
+```
+
+**What the model does.** The final forest has 500 trees. Each split considers just **`r stage2$mtry` randomly chosen predictors**, leaves can be as small as `r stage3$nodesize` song`r if (stage3$nodesize > 1) "s" else ""`, and a song is called a hit when at least `r paste0(100 * stage3$cutoff, "%")` of the trees vote for it. Trying only a few predictors per split keeps the trees different from each other, so their errors partly cancel out when they vote.
+
+**Reading the importance plot carefully.** The plot above ranks **`r paste(top_gini, collapse = ", ")`** at the top and the genre tags near the bottom. That does *not* mean sound matters more than genre. Gini importance favours continuous features: a feature like loudness can be split at hundreds of different values, so it is used again and again (often to split off a few songs by chance), while a 0/1 genre tag can only be split once. The logistic regression and the single decision tree both show genre, especially rock / metal, as the most reliable signal. The forest's strength is combining many small, weak audio signals on top of that.
+
+**How well it works.** The random forest has the **best Kappa of the individual models**. On the test songs:
+
+```{r rf-cm, results='asis'}
+cm_explain(cm_rf)
+```
+
+Tuning mattered most here: the default forest (Stage 1) was barely better than chance (Kappa `r round(unname(cm_rf_1$overall["Kappa"]), 3)`), and limiting each split to `r stage2$mtry` predictors lifted it to the top.
+
 ### Save to RDS
 ```{r}
 saveRDS(song_rf_predict, rds_path("rf_predict"))

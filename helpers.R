@@ -3,6 +3,11 @@
 
 library(caret)
 
+# Financial assumptions from the presentation, shared by 10_FINANCIALS.Rmd and
+# the report's introduction. Change them here and both update.
+cost_per_song   <- 25000     # cost to push (promote) one song
+revenue_per_hit <- 3000000   # revenue earned by one hit
+
 # Where the rds files live
 rds_path <- function(name) {
   dir <- "rds"
@@ -54,6 +59,36 @@ stage_table <- function(cms, cv_kappa = NULL) {
   tab <- do.call(rbind, lapply(cms, get_metrics))
   if (!is.null(cv_kappa)) tab <- cbind(train_cv_kappa = cv_kappa, tab)
   knitr::kable(round(tab, 4), caption = "Every stage: kappa it was chosen on (training CV), then test-set results")
+}
+
+# Plain-language numbers about a final model's test-set confusion matrix,
+# used in each model's "Interpreting the final model" section
+interp_stats <- function(cm) {
+  tb <- cm$table                                   # rows = predicted, columns = actual
+  list(kappa   = round(unname(cm$overall["Kappa"]), 3),
+       caught  = tb["1", "1"], hits = sum(tb[, "1"]), flagged = sum(tb["1", ]),
+       sens    = tb["1", "1"] / sum(tb[, "1"]),     # share of real hits caught
+       prec    = tb["1", "1"] / sum(tb["1", ]),     # share of flagged songs that are hits
+       base    = sum(tb[, "1"]) / sum(tb))          # share of all songs that are hits
+}
+pct <- function(x) paste0(round(100 * x), "%")
+
+# Labelled confusion matrix plus one line of interpretation in context.
+# Use in a chunk with results = 'asis'.
+cm_explain <- function(cm) {
+  tb <- cm$table                                   # rows = predicted, columns = actual
+  tp <- tb["1", "1"]; fp <- tb["1", "0"]; fn <- tb["0", "1"]; tn <- tb["0", "0"]
+  acc  <- (tp + tn) / sum(tb)
+  none <- (fp + tn) / sum(tb)                      # accuracy of calling no song a hit
+  cat("|  | Actually a hit | Actually not a hit |\n|---|---|---|\n",
+      "| **Predicted hit** | TP = ", tp, " (hits caught) | FP = ", fp, " (false alarms) |\n",
+      "| **Predicted not a hit** | FN = ", fn, " (missed hits) | TN = ", tn, " (correctly passed over) |\n\n",
+      "Accuracy is ", pct(acc), ", ", if (acc < none) "below" else "above",
+      " the ", pct(none), " from calling no song a hit, but Kappa (", round(unname(cm$overall["Kappa"]), 3),
+      ") shows ", if (unname(cm$overall["Kappa"]) >= 0.15) "real" else "only modest", " skill: ", pct(tp / (tp + fp)), " of flagged songs are hits, against ",
+      pct((tp + fn) / sum(tb)), " of all songs. It catches ", pct(tp / (tp + fn)),
+      " of the real hits (sensitivity) but misses ", fn, ", and correctly passes over ",
+      pct(tn / (tn + fp)), " of non-hits (specificity) while raising ", fp, " false alarms.\n", sep = "")
 }
 
 # Pick the cutoff for a stage from its cross-validated probabilities and

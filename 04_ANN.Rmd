@@ -161,6 +161,24 @@ attr(song_ann_predict, "cutoff") <- stage2$cutoff   # kept for the stacked model
 cm_ann <- cm_ann_2
 ```
 
+### Interpreting the final model
+```{r ann-interpret}
+s <- interp_stats(cm_ann)
+final_nodes <- shapes[[best_shape]]
+```
+
+**What the model does.** The final network has **`r length(final_nodes)` hidden layer`r if (length(final_nodes) > 1) "s" else ""` with `r paste(final_nodes, collapse = ", ")` node`r if (sum(final_nodes) > 1) "s" else ""`**, and it calls a song a hit when its output is at least `r stage2$cutoff`. Each hidden node combines all the predictors into one score, and the output combines those scores into a hit probability.
+
+**What it tells us.** The search tried networks of up to `r max(hidden_results$layers)` layers and `r max(hidden_results$nodes)` nodes, and the **small networks won**. Larger networks did worse on cross-validated Kappa: they had enough flexibility to memorise quirks of the training songs that do not carry over to new ones. A network this small is only a little more flexible than logistic regression, which suggests the link between these features and hit status is fairly simple. There are no complex interactions for a neural network to discover. Its weights are hard to read directly, so the logistic regression is the better model for explaining *why* a song is predicted to be a hit.
+
+**How well it works.** On the test songs:
+
+```{r ann-cm, results='asis'}
+cm_explain(cm_ann)
+```
+
+It flags fewer songs than logistic regression or the random forest, so it misses more hits but raises fewer false alarms.
+
 ### Save to RDS
 ```{r}
 saveRDS(song_ann_predict, rds_path("ann_predict"))
