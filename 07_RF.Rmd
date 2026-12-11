@@ -73,7 +73,7 @@ cm_rf_2
 ```
 
 ### Stage 3: Tune nodesize (smallest leaf, and re-tune the cutoff)
-**What changes:** nodesize, the smallest allowed leaf, with the cutoff re-tuned. **Why:** larger leaves make each tree simpler and less likely to memorise individual songs.
+**What changes:** nodesize, the smallest allowed leaf, with the cutoff re-tuned. **Why:** larger leaves make each tree simpler and less likely to memorize individual songs.
 
 ```{r}
 # Larger leaves make each tree simpler and its probabilities smoother.

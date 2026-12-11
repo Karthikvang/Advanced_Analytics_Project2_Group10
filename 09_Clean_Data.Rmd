@@ -335,6 +335,54 @@ knitr::kable(strong[order(-abs(strong$r)), ], row.names = FALSE,
 
 The predictors form a few natural groups. **Energy and loudness** rise together, and both fall as **acousticness** rises: that is the "big produced sound vs. stripped-back" axis. **Explicit lyrics, speechiness and the hip hop tag** move together: that is the rap axis. **Danceability and valence** (happy-sounding songs) go together. No pair is so strongly correlated that a predictor must be dropped, but these overlaps mean a model's importance can be split between related predictors. The bottom row shows that every predictor's correlation with **hit** is weak, which matches the charts above.
 
+#### Distribution of audio features
+```{r}
+bins <- do.call(rbind, lapply(dens_vars, function(v) {
+  b <- ceiling(10 * rank(songs[[v]], ties.method = "first") / nrow(songs))
+  data.frame(feature = v, bin = 1:10,
+             rate = as.vector(tapply(songs$hit == "1", b, mean)))
+}))
+ggplot(bins, aes(bin, rate)) +
+  geom_line() + geom_point() +
+  geom_hline(yintercept = mean(songs$hit == "1"), linetype = "dashed") +
+  facet_wrap(~ feature, ncol = 3) +
+  labs(x = "Tenth of feature (low to high)", y = "Hit rate")
+```
+
+Most features show no steady trend: hit rates move up and down around the overall rate of about 17%. Swings of around 5 percentage points can easily be chance. Loudness stands out, with a hit rate of about 29% in the last tenth, although the pattern across the other loudness groups is irregular. The shortest songs (about 24%) are also above average, while the least acoustic songs (about 12%) are below it. Overall, no single audio feature reliably separates hits from non-hits.
+
+```{r}
+for (p in list(c("energy", "loudness"), c("energy", "acousticness"),
+               c("danceability", "valence"))) {
+  print(ggplot(songs, aes(.data[[p[1]]], .data[[p[2]]])) +
+          geom_point(alpha = 0.2) +
+          geom_smooth(method = "loess", formula = y ~ x))
+}
+```
+
+**Energy and Loudness**
+Energy and loudness have a clear positive relationship: more energetic songs tend to be louder. The curve rises steeply at low energy and flattens at higher levels. Most songs are concentrated at high energy and high loudness, so the estimate at the low end is less certain.
+
+**Energy and acousticness**
+Acousticness tends to fall as energy rises, creating a negative relationship. Most high-energy songs have very low acousticness, while the few very low-energy songs are acoustic. The spread is wide, especially at medium energy, so energy alone does not determine how acoustic a song is.
+
+**Danceability and valence**
+More danceable songs tend to sound happier, but the relationship is much looser. The wide scatter shows that there are many danceable but sad songs, and many happy but less danceable ones.
+
+**Looking for differences in song attributes by genre**
+```{r}
+genre_long <- do.call(rbind, lapply(grep("^genre_", names(songs), value = TRUE), function(g) {
+  d <- audio_long[rep(songs[[g]] == 1, times = length(dens_vars)), ]
+  transform(d, genre = sub("genre_", "", g))
+}))
+ggplot(genre_long, aes(genre, value)) +
+  geom_boxplot(outlier.size = 0.4) +
+  facet_wrap(~ feature, scales = "free_y", ncol = 3) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+Genres differ on some features but overlap considerably. Rock songs tend to be more energetic, less acoustic and less danceable. Hip hop has the highest speechiness, followed by R&B, which also tends to have lower energy and a slower tempo. Loudness, liveness and duration are similar across genres. Danceability and energy had the most in variation across the genres. This aligns with earlier as they were highly correlated. Songs with several genre tags appear in more than one box, which likely makes the genres look more alike.
+
 ### Final data set
 ```{r}
 # all predictors are already numeric, so no dummy coding is needed

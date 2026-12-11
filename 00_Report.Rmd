@@ -263,14 +263,20 @@ knit_module("10_FINANCIALS.Rmd")
 
 **Risks and limitations.**
 
-* **The rock result is likely a sampling effect.** Only `r sum(clean$genre_rock)` songs (`r round(100 * mean(clean$genre_rock))`%) carry a rock tag, and the rock songs that made these charts tend to be lasting classics that are still streamed. It does not mean a new rock release is more likely to become a hit, so the label should not favour rock on this basis.
+* **The rock result is likely a sampling effect** Only `r sum(clean$genre_rock)` songs (`r round(100 * mean(clean$genre_rock))`%) carry a rock tag, and the rock songs that made these charts tend to be lasting classics that are still streamed. It does not mean a new rock release is more likely to become a hit, so the label should not favor rock on this basis.
 * **The data covers only songs that were already top hits**, so the models separate big hits from other hits. They are untested on the much wider range of songs a label releases.
 * **Popularity is a single Spotify snapshot** that rewards recent streaming. The definition of a hit, and what predicts one, may shift over time.
 * **The models see only sound and genre**, not the artist's track record or marketing, so they miss much of what drives a hit. Even the best model misses more than half of the hits.
 * **The financial figures rest on assumed costs and revenue**, not the label's real numbers.
 
-**Recommendation.** The `r best_name` shows promise (about `r round(extra_hits_100)` extra hits per 100 songs funded in our test, roughly `r paste0("$", round(extra_hits_100 * revenue_per_hit / 1e6, 1), "M")` under our assumptions), but it is not ready to drive spending decisions. We recommend validating it in stages before relying on it:
+**Recommendation.** The `r best_name` shows promise (about r`r round(extra_hits_100)` extra hits per 100 songs funded in our test, roughly `r paste0("$", round(extra_hits_100 * revenue_per_hit / 1e6, 1), "M")` under our assumptions), but it is not ready to drive spending decisions. We recommend adopting it in four stages, moving forward only when the evidence supports it.
 
-1. **Broader backtest.** Score the model on a wider set of past releases, including songs that never charted and years outside this data, to check that the results hold beyond these 1,801 songs.
-2. **Six-month shadow test.** Run the model alongside A&R's normal decisions without acting on it, and record which songs it flags and how they actually perform.
-3. **Weigh it in gradually.** If it keeps beating A&R's picks or random selection in the shadow test, start using it as one input in promotion decisions, with logistic regression to explain why each song was flagged, and keep monitoring and retraining it each year.
+**Stage 1:** Backtest on broader data - Score a wider set of past releases and new releases, including songs that never charted. Replace our assumed costs and revenue with the label's own figures. Move on if the model still beats random selection and the financial case remains positive.
+
+**Stage 2:** Shadow test - For at least six months, score new releases without acting on the results. Record the model's flags and A&R's picks before release, then compare both with actual performance using a success measure agreed in advance. Aim for about 100 flagged songs with measured outcomes, even if this takes longer than six months. Move on if flagged songs succeed more often than releases overall and the model adds value beyond A&R's picks.
+
+**Stage 3:** Limited pilot - Let the model inform a small, fixed share of the promotion budget. A&R keeps the final decision and records when and why they disagree with the model. Move on if model-informed choices outperform comparable choices made without it.
+
+**Stage 4:** Ongoing use - Use the score as one input alongside artist history, marketing plans and A&R judgment. Retrain each year and return to shadow testing if performance drops.
+
+**Guardrails:** A low score should never be the sole reason to reject a song, since the model misses more than half of hits. Rock songs flagged by the model should get extra review, because their advantage in this data is likely a sampling effect.
